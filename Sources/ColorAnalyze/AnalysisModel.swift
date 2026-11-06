@@ -18,6 +18,12 @@ struct Marker: Identifiable, Equatable {
     /// Set by dragging its target on the wheel: the sRGB hue this color is aimed at, instead of the harmony's (or the
     /// reference's) nearest target. It also beats the protection. nil = the automatic target.
     var targetHue: Double?
+    /// Set by snapping its target to a spoke of the harmony: the number (0-based) of that spoke, so the target turns with the
+    /// harmony. `targetHue` beats it, and a spoke the current harmony does not have counts as no target.
+    var targetSpoke: Int?
+    /// Set by hand: how much more (+) or less (−) saturated this color should become, as a fraction of its OKLab chroma.
+    /// nil = as it is.
+    var targetSaturation: Double?
     /// Set by hand: the reference palette color (0-based) this color is matched with, instead of the nearest one.
     var referenceIndex: Int?
     /// Set by hand: the radius its color is averaged over, as a fraction of the photo's short side. nil = the default.
@@ -28,14 +34,21 @@ struct Marker: Identifiable, Equatable {
 
     var sampleRadius: Double { customSampleRadius ?? AnalysisModel.defaultSampleRadius }
 
+    var hasManualTarget: Bool { targetHue != nil || targetSpoke != nil || targetSaturation != nil }
+
+    /// The sRGB hue aimed at by hand, nil without one. Without a harmony a spoke has no hue.
+    func manualTargetHue(harmony: HarmonyFit?) -> Double? {
+        HarmonyFit.manualTarget(hue: targetHue, spoke: targetSpoke, harmony: harmony)
+    }
+
     /// Signed hue shift (sRGB degrees) from `hue` (default: the color's own) to the target set by hand, nil without one.
-    func manualShift(fromHue hue: Double? = nil) -> Double? {
-        targetHue.map { ColorMath.signedAngle(from: hue ?? color.hsb.h, to: $0) }
+    func manualShift(fromHue hue: Double? = nil, harmony: HarmonyFit?) -> Double? {
+        manualTargetHue(harmony: harmony).map { ColorMath.signedAngle(from: hue ?? color.hsb.h, to: $0) }
     }
 
     /// Hue shift to the target: the one set by hand, else the harmony's.
     func targetShift(fromHue hue: Double? = nil, harmony: HarmonyFit?) -> Double? {
-        manualShift(fromHue: hue) ?? harmony?.shift(for: hue ?? color.hsb.h)
+        manualShift(fromHue: hue, harmony: harmony) ?? harmony?.shift(for: hue ?? color.hsb.h)
     }
 }
 
@@ -310,6 +323,14 @@ final class AnalysisModel {
         }
     }
 
+    /// What makes a color worth a marker: its area, or how outspoken it is. Remembered.
+    var colorSelection = (AnalysisModel.remembered("colorSelection") as String?).flatMap(ColorSelection.init(rawValue:)) ?? .distinctive {
+        didSet {
+            if colorSelection != oldValue { remember(colorSelection.rawValue, as: "colorSelection") }
+            if colorSelection != oldValue, !isRestoring { analyze() }
+        }
+    }
+
     /// nil = detect automatically.
     var harmonyChoice: HarmonyKind? {
         didSet {
@@ -462,11 +483,21 @@ final class AnalysisModel {
 
     /// When the sample size of a marker last changed (view state, see `dragStart`): a drag is one undo step.
     @ObservationIgnored var lastSampleRadiusChange: Date?
+    @ObservationIgnored var lastTargetSaturationChange: Date?
     /// Marker sample radius as a fraction of the photo's short side, and the range it can be set to per marker.
     nonisolated static let defaultSampleRadius = 0.015
     nonisolated static let sampleRadiusRange = 0.003...0.05
 
     // MARK: Region overlay
+
+    /// Shows every color on the rim of the wheel, whatever its saturation, so the hue of a pale color can be read. Only the
+    /// wheel changes: the harmony and the grading do not.
+    var pureHue = AnalysisModel.remembered("pureHue") ?? false {
+        didSet { if pureHue != oldValue { remember(pureHue, as: "pureHue") } }
+    }
+
+    /// The explanation of the marks on the wheel is open (view state; SwiftUI's @State cannot be used here, see the README).
+    var showWheelLegend = false
 
     var showRegions = AnalysisModel.remembered("showRegions") ?? true {
         didSet { if showRegions != oldValue { remember(showRegions, as: "showRegions"); refreshRegion() } }
@@ -654,10 +685,11 @@ final class AnalysisModel {
         isAnalyzing = true
         let count = colorCount
         let accents = accentCount
+        let selection = colorSelection
         await prepareWeights()
         let pixelWeights = weights
         let found = await Task.detached(priority: .userInitiated) {
-            DominantColorAnalyzer.analyze(image.analysis, count: count, accents: accents, weights: pixelWeights)
+            DominantColorAnalyzer.analyze(image.analysis, count: count, accents: accents, weights: pixelWeights, selection: selection)
         }.value
         guard self.image?.url == image.url else { return }
         // A new analysis replaces hand-placed markers; Undo brings them back. Opening a photo is not undoable.

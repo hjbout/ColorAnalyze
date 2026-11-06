@@ -107,7 +107,7 @@ struct VariantStrip: View {
             .controlSize(.small)
             .frame(width: 110)
             .disabled(!model.showPreview)
-            .help("Preview amount: ×1 is as suggested; ×2 and ×4 exaggerate the tints (not the hue turns), to see the direction of a small suggestion")
+            .help("Preview amount: ×1 is as suggested; ×2 and ×4 exaggerate the tints, the Light palette and HSL Saturation and Luminance (not the hue turns), to see the direction of a small suggestion")
         }
         .fixedSize()
     }

@@ -137,10 +137,50 @@ extension AnalysisModel {
 
     /// Aims a color at `hue` (sRGB degrees) instead of at its automatic target, or back at the automatic one with nil.
     func setTargetHue(_ hue: Double?, for id: Marker.ID) {
-        guard let i = markers.firstIndex(where: { $0.id == id }), markers[i].targetHue != hue else { return }
+        guard let i = markers.firstIndex(where: { $0.id == id }), markers[i].targetHue != hue || markers[i].targetSpoke != nil else { return }
         markers[i].targetHue = hue
+        markers[i].targetSpoke = nil
         isDirty = true
         refreshPreview()
+    }
+
+    /// Aims a color at a spoke of the harmony, whichever is nearest to it: the target then turns with the harmony.
+    func setTargetSpoke(_ spoke: Int, for id: Marker.ID) {
+        guard let i = markers.firstIndex(where: { $0.id == id }), markers[i].targetSpoke != spoke || markers[i].targetHue != nil else { return }
+        markers[i].targetSpoke = spoke
+        markers[i].targetHue = nil
+        isDirty = true
+        refreshPreview()
+    }
+
+    /// Puts a color's target back to automatic: its hue, its spoke and its saturation.
+    func resetTarget(_ id: Marker.ID) {
+        guard let i = markers.firstIndex(where: { $0.id == id }) else { return }
+        markers[i].targetHue = nil
+        markers[i].targetSpoke = nil
+        markers[i].targetSaturation = nil
+        isDirty = true
+        refreshPreview()
+    }
+
+    /// Aims a color at more or less saturation, as a fraction of its chroma; 0 leaves it as it is.
+    func setTargetSaturation(_ fraction: Double, for id: Marker.ID) {
+        guard let i = markers.firstIndex(where: { $0.id == id }) else { return }
+        let value = fraction == 0 ? nil : fraction
+        guard markers[i].targetSaturation != value else { return }
+        // A drag on the slider is one undo step: only the first change after a pause registers one.
+        let now = Date()
+        if lastTargetSaturationChange.map({ now.timeIntervalSince($0) > 1 }) ?? true { registerMarkerUndo("Target Saturation \(i + 1)") }
+        lastTargetSaturationChange = now
+        markers[i].targetSaturation = value
+        isDirty = true
+        refreshPreview()
+    }
+
+    /// The hue (sRGB degrees) the grading aims this color at; nil when it aims at no hue or has none to aim.
+    func aimHue(for marker: Marker) -> Double? {
+        guard marker.color.chroma >= DxOMapping.neutralChroma else { return nil }
+        return aimInput(for: marker, aim: effectiveGradingTarget, harmony: harmony)?.targetHue
     }
 
     func isAutomaticallyProtected(_ marker: Marker) -> Bool {
@@ -154,7 +194,7 @@ extension AnalysisModel {
 
     /// Why a color is protected, for the list; nil when it is not.
     func protectionNote(for marker: Marker) -> String? {
-        guard isProtected(marker), marker.targetHue == nil else { return nil }
+        guard isProtected(marker), marker.manualTargetHue(harmony: harmony) == nil else { return nil }
         if marker.protection == true { return "Kept as it is: the suggestions do not aim it at the harmony" }
         return "Skin tone, kept as it is: the suggestions do not aim it at the harmony"
     }

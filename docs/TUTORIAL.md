@@ -1,4 +1,4 @@
-# ColorAnalyze in 10 minuten
+#  ColorAnalyze in 10 minuten
 
 Van foto naar een startpunt voor color grading in DxO PhotoLab, met de meegeleverde voorbeeldfoto [`voorbeeldfoto.jpg`](voorbeeldfoto.jpg): een avond aan een meer, met een klein rood bootje en een figuur in een gele jas. (Een getekende illustratie, geen echte foto; het gaat om de kleuren.)
 
@@ -10,13 +10,15 @@ Start de app (`build/ColorAnalyze.app`, zie de README) en open de foto met **⌘
 
 Wat je ziet:
 
-- **Links** de foto met genummerde markers op de dominante kleurvlakken.
+- **Links** de foto met genummerde markers op de uitgesproken kleuren.
 - **Midden** de lijst: hex, RGB, HSL, aandeel in de foto, het DxO-kanaal (bijv. *Blue*, *Orange*) en het toonbereik (Shadows / Midtones / Highlights).
 - **Rechts** het kleurwiel met dezelfde markers, de huidtintlijn en een helderheidsbalk. Daaronder drie tabs, van links naar rechts in de volgorde waarin je werkt: **Harmony** (de gedetecteerde harmonie, hier *Complementary*, oranje ↔ blauw: de klassieke zonsondergang), **Grading** (waar de grading op mikt, stijl, voorspelling, preview) en **PhotoLab** (alle waarden die je in PhotoLab invult).
 
 ## 2. Controleer wat de analyse mist
 
-De automatische analyse kijkt naar oppervlak. Op de voorbeeldfoto levert dat vooral blauwtinten op, plus wat wolk. Het kleine bootje en de zon — precies waar het oog naartoe gaat — ontbreken. Dat is normaal: **oppervlak ≠ belang**. Snelste oplossing: zet in de toolbar **Accents** op 1 à 2. Dan houdt de app die plekken vrij voor de meest opvallende kleine kleuren (met ★ in de lijst), zoals het rode bootje, die anders buiten de zes kleuren vallen. Wil je het zelf bepalen, ga dan verder met stap 3.
+De analyse kiest standaard de **uitgesproken** kleuren van de foto (*Distinctive* in de toolbar, naast **Colors**): eerst de sterkste kleur, daarna telkens de levendigste kleur met een andere tint, ook als die maar een klein deel van de foto beslaat. Op de voorbeeldfoto vindt hij zo het oranje, het blauw, de gele jas, het paars en het rode bootje. Zijn de tinten op, dan vult de app aan met de grootste kleurvlakken. De grading houdt in deze stand ook rekening met grijzen die geen marker hebben, zodat die geen kleurzweem krijgen.
+
+Wil je juist weten wat de foto qua oppervlak domineert, kies dan **Area**. Dat levert hier vooral blauwtinten op: **oppervlak ≠ belang**. Alleen in die stand werkt **Accents**: zet die op 1 à 2 en de app houdt plekken vrij voor opvallende kleine kleuren (met ★ in de lijst). Wil je het zelf bepalen, ga dan verder met stap 3.
 
 ## 3. Corrigeer de markers
 
@@ -36,6 +38,11 @@ Zoom daarna terug (⌘0), verwijder de dubbele blauwen en zet een marker op de z
 ## 4. Lees het wiel en de harmonie
 
 - *Harmony → Auto-detect* kiest het sjabloon dat het best past (hier *Complementary*, fit ±7°). Kies zelf een ander sjabloon of draai het met de handle aan de rand van het wiel. Onder **Targets** stel je in hoe breed een doel is: bij *Sector ±10°* (standaard) hoeft een kleur die binnen 10° van het doel valt niet te verschuiven, bij *Exact hue* schuift alles naar de spaak.
+- **Legenda**: het vraagteken rechtsonder bij het wiel legt in het kort uit wat de markers en lijnen op het wiel betekenen.
+- **Pure Hue** (schakelaar linksboven op het wiel, of `H`): normaal staat een bleke kleur dicht bij het midden, waar je de tint nauwelijks kunt lezen. Pure Hue zet alle kleuren op de rand, in banen zodat ze elkaar niet bedekken. Zo zie je dat een "witte" muur eigenlijk magenta of blauw is. Alleen de weergave verandert, niet de harmonie of de grading. Een holle stip met een ring van puntjes heeft zo weinig kleur dat zijn tint grotendeels ruis is: hij telt niet mee voor de harmonie. Een kleur zonder enige tint blijft in het midden.
+- **Harmonieën vergelijken**: onder *Harmony* staan alle sjablonen met hun fit, de beste bovenaan. Klik er een aan om hem te kiezen. De lijst is een voorstel: kies wat past bij je intentie, ook als dat niet de bovenste is.
+- **Doelen verplaatsen**: elke kleur heeft een kleine genummerde greep op de rand van het wiel. Dat is het doel van die kleur, en je kunt hem verslepen zonder dat de andere doelen meebewegen. Bij een spaak klikt de greep vast en draait hij voortaan mee met de harmonie; zo kies je zelf welke kleur naar welke spaak gaat. Houd **⌥** ingedrukt om hem vrij te plaatsen. Dubbelklik zet het doel terug. Wil je een kleur ook levendiger of juist gedempter, selecteer hem dan en gebruik de regelaar **Saturation** onder het wiel (−100 % tot +100 %). De driehoekjes rechts ernaast verhogen of verlagen de waarde met 1. PhotoLabs HSL Saturation van dat kanaal doet dit, dus de waarde staat in de tab **PhotoLab** en andere kleuren in hetzelfde kanaal bewegen mee; die verschijnen dan bij *Local adjustments*. Met de preview aan toont het stippellijn-bolletje wat de grading werkelijk haalt, en een dunne lijn wat er aan het doel ontbreekt. De bolletjes kunnen wel meebewegen: de wielen en HSL-handles werken op alle kleuren tegelijk.
+- **Anker**: rechtsklik op een kleur ▸ *Anchor Harmony Here* draait de harmonie zo dat een spaak precies op die kleur valt, en beschermt die kleur.
 - In de lijst staat per kleur wat er moet gebeuren: *Orange: hue +8° → 29°* betekent dat die kleur 8° richting het doel moet schuiven. **Groen = op doel.**
 - *Skin tone*: kleuren in de huidtintband krijgen een regel erbij. Het is een vuistregel, geen huiddetectie.
 - **Kleur beschermen**: sommige kleuren zijn bewust gekozen en moeten niet naar de harmonie worden getrokken, zoals de gele jas en het rode bootje. Klik op het slotje in de rij van de kleur in de lijst, of rechtsklik op de marker ▸ *Protect Color (keep its hue)*. Een beschermde kleur krijgt een oranje *Protected*-label; klik op het label om de bescherming weer op te heffen. De grading, de voorspelling en de preview tinten de foto dan rond die kleur, en de HSL-voorstellen slaan haar over. Huidtinten beschermen zichzelf (*Protect Skin Tones* in het ⚙-menu van de Harmony-tab).
@@ -108,9 +115,13 @@ Light–dark verander je dus vooral met de Light-tools van PhotoLab, niet met Co
 
 ## 5. Naar DxO PhotoLab
 
+De tab **Grading** zet de stappen op een rij in de volgorde waarin je werkt: **White balance**, **Tone**, **Balance and skin**, **Harmony** en **Style**, met onderaan de vaste **Amount**-regelaar. Bij *Harmony* kies je onder *Aim at* waar de kleuren heen gaan. Naast de harmonie kan dat de referentie zijn, of **Separation**: die zet de achtergrond verder af van de tinten van het onderwerp en laat het onderwerp zelf met rust.
+
+Haalt de grading een kleur niet, dan staat er in de lijst *Needs a local adjustment*, en onderaan de tab **PhotoLab** het blok **Local adjustments**. Daar lees je per kleur welk HSL-kanaal je nodig hebt en hoeveel hue er nog ontbreekt, op PhotoLabs eigen schaal, en *Show Region* wijst aan waar de kleur zit. Maak in PhotoLab een lokale correctie op dat gebied, kies in het lokale HSL-wiel dat kanaal (niet het witte bolletje) en draai de hue. Een kleur los van de rest verschuiven kan namelijk alleen lokaal.
+
 De tab **PhotoLab** onder het wiel toont onder **Color Grading** per toonbereik een voorgestelde **Hue** en **Sat**. Er zijn twee manieren om dat in PhotoLab te krijgen. Beide geven een startpunt, geen recept: stel altijd bij op je oog en je intentie.
 
-**Eerst kijken wat het voorstel doet:** zet in de tab **Grading** **Preview on the photo** aan (of druk op `P`). Rechts van de verdeellijn zie je de foto met de voorgestelde waarden toegepast, links het origineel; sleep de lijn om te vergelijken. Met de drie iconen linksonder op de foto zet je de preview ook onder het origineel, of over de hele foto: daar toont de **`D`**-toets, zolang je hem ingedrukt houdt, het origineel, zoals in PhotoLab. Met *×2* of *×4* worden de tinten overdreven, handig als het voorstel klein is. Sinds de kalibratie klopt de preview goed met PhotoLab (zie de README), en met de preview aan zie je op het wiel ook waar elke kleur volgens het model terechtkomt (stippellijn-bolletjes) en in de lijst een regel *Predicted …* met de huidtintband voor en na. Boven de preview-schakelaar staat hoe ver de kleuren van hun doel zijn, nu en na de grading. Je ziet meteen of bijvoorbeeld het rode bootje oranje wordt.
+**Eerst kijken wat het voorstel doet:** zet in de tab **Grading** **Preview on the photo** aan (of druk op `P`). Rechts van de verdeellijn zie je de foto met de voorgestelde waarden toegepast, links het origineel; sleep de lijn om te vergelijken. Met de drie iconen linksonder op de foto zet je de preview ook onder het origineel, of over de hele foto: daar toont de **`D`**-toets, zolang je hem ingedrukt houdt, het origineel, zoals in PhotoLab. Met *×2* of *×4* worden de tinten, de Light palette en HSL Saturation en Luminance overdreven, handig als het voorstel klein is. De hue-draaien blijven zoals voorgesteld. Sinds de kalibratie klopt de preview goed met PhotoLab (zie de README), en met de preview aan zie je op het wiel ook waar elke kleur volgens het model terechtkomt (stippellijn-bolletjes) en in de lijst een regel *Predicted …* met de huidtintband voor en na. Boven de preview-schakelaar staat hoe ver de kleuren van hun doel zijn, nu en na de grading. Je ziet meteen of bijvoorbeeld het rode bootje oranje wordt.
 
 ![Preview met de stijl Warm highlights, cool shadows](img/stap5-preview.png)
 

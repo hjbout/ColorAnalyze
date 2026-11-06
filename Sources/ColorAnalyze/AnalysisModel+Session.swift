@@ -14,7 +14,7 @@ extension AnalysisModel {
             graded: afterImage?.url.path,
             colorCount: colorCount,
             weighting: weighting == .off ? nil : weighting.rawValue,
-            markers: markers.map { .init(x: $0.location.x, y: $0.location.y, hex: $0.color.hex, isProtected: $0.protection, targetHue: $0.targetHue, referenceIndex: $0.referenceIndex, sampleRadius: $0.customSampleRadius, isAccent: $0.isAccent ? true : nil) },
+            markers: markers.map { .init(x: $0.location.x, y: $0.location.y, hex: $0.color.hex, isProtected: $0.protection, targetHue: $0.targetHue, referenceIndex: $0.referenceIndex, sampleRadius: $0.customSampleRadius, isAccent: $0.isAccent ? true : nil, targetSpoke: $0.targetSpoke, targetSaturation: $0.targetSaturation) },
             harmony: harmonyChoice?.rawValue,
             harmonyRotation: harmonyRotationOverride,
             hueSpace: hueSpace == .rgb ? nil : hueSpace.rawValue,
@@ -23,7 +23,8 @@ extension AnalysisModel {
             intention: intention,
             reference: referencePhoto?.url.path,
             variants: variants.isEmpty ? nil : variants.map(\.session),
-            accents: accentCount == 0 ? nil : accentCount
+            accents: accentCount == 0 ? nil : accentCount,
+            selection: colorSelection.rawValue
         )
     }
 
@@ -58,6 +59,7 @@ extension AnalysisModel {
         isRestoring = true
         colorCount = min(12, max(3, session.colorCount))
         accentCount = min(3, max(0, session.accents ?? 0))
+        colorSelection = session.selection.flatMap(ColorSelection.init(rawValue:)) ?? .area
         weighting = session.weighting.flatMap(Weighting.init(rawValue:)) ?? .off
         isRestoring = false
         await prepareWeights()
@@ -75,6 +77,8 @@ extension AnalysisModel {
             marker.customSampleRadius = radius
             marker.protection = saved.isProtected
             marker.targetHue = saved.targetHue
+            marker.targetSpoke = saved.targetSpoke
+            marker.targetSaturation = saved.targetSaturation
             marker.referenceIndex = saved.referenceIndex
             marker.isAccent = saved.isAccent ?? false
             return marker
@@ -154,7 +158,7 @@ extension AnalysisModel {
         let records = markers.enumerated().map { index, marker in
             ColorRecord(number: index + 1, location: marker.location, color: marker.color, share: marker.share,
                         areaShare: isWeighted ? marker.areaShare : nil,
-                        after: afterImage == nil ? nil : afterColor(for: marker), harmony: fit, targetHue: marker.targetHue)
+                        after: afterImage == nil ? nil : afterColor(for: marker), harmony: fit, targetHue: marker.manualTargetHue(harmony: fit))
         }
         return ColorExport(
             photo: image.url.lastPathComponent,

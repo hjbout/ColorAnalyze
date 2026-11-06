@@ -101,6 +101,7 @@ extension AnalysisModel {
         }
         hasher.combine(gradingAmount)
         hasher.combine(gradingTarget.rawValue)
+        hasher.combine(colorSelection.rawValue)
         return hasher.finalize()
     }
 
@@ -119,6 +120,8 @@ extension AnalysisModel {
             hasher.combine(Int((marker.share * 10_000).rounded()))
             hasher.combine(isProtected(marker))
             hasher.combine(marker.targetHue)
+            hasher.combine(marker.targetSpoke)
+            hasher.combine(marker.targetSaturation)
             hasher.combine(marker.referenceIndex)
         }
         hasher.combine(hueSpace.rawValue)
@@ -139,44 +142,89 @@ extension AnalysisModel {
     func gradingRequest(for setup: GradeVariant) -> GradingRequest? {
         let markers = markers
         guard !markers.isEmpty else { return nil }
-        var inputs: [ColorGradingSuggestion.Input] = []
         let harmony = harmonyFit(choice: setup.harmony, rotation: setup.harmonyRotation, space: setup.hueSpace)
-        switch effectiveTarget(setup.target, harmony: harmony) {
-        case .emphasize:
+        let aim = effectiveTarget(setup.target, harmony: harmony)
+        if aim == .emphasize {
             return GradingRequest(aim: .emphasis(markers.map { ($0.color, $0.share) }), strength: gradingStrength, style: setup.style, scale: setup.amount)
+        }
+        let inputs = markers.compactMap { aimInput(for: $0, aim: aim, harmony: harmony) }
+        // Distinctive markers leave the large neutral parts of the photo out: they must not get a cast unnoticed.
+        return GradingRequest(aim: .hues(inputs, guardingGreys: aim == .separation || colorSelection == .distinctive), strength: gradingStrength, style: setup.style, scale: setup.amount)
+    }
+
+    /// The colors the photo-wide grading does not bring to their targets, or that share an HSL handle with colors that want
+    /// another turn. Only a local adjustment can move such a color on its own.
+    var localNeeds: [LocalNeed] {
+        guard canEditTargets, let plan = prediction()?.plan else { return [] }
+        let mixed = Set(hslSuggestions.filter(\.isMixed).flatMap(\.colors))
+        let aim = effectiveGradingTarget, fit = harmony
+        let chosenChannels = Set(handSaturations.keys)
+        return markers.enumerated().compactMap { index, marker in
+            guard marker.color.chroma >= DxOMapping.neutralChroma,
+                  let input = aimInput(for: marker, aim: aim, harmony: fit),
+                  !input.isProtected || marker.targetSaturation != nil else { return nil }
+            let linear = marker.color.linear
+            let predicted = SRGBColor(linear: plan.applyLinear(linear: linear, lab: ColorMath.linearToOKLab(linear))).clamped
+            let hue = marker.color.hsb.h, reached = predicted.hsb.h
+            // Less than 1 aims part of the way, like the hue turns.
+            let target = hue + ColorMath.signedAngle(from: hue, to: input.targetHue) * min(gradingAmount, 1)
+            let gap = ColorMath.signedAngle(from: reached, to: target)
+            // A color with a saturation of its own, or that shares its channel with one and is dragged along.
+            var saturation: Double?
+            if marker.targetSaturation != nil || chosenChannels.contains(DxOMapping.channel(for: marker.color)), predicted.chroma > 0 {
+                let wanted = marker.color.chroma * (1 + (marker.targetSaturation ?? 0) * min(gradingAmount, 1))
+                let missing = wanted / predicted.chroma - 1
+                if abs(missing) > LocalNeed.shownSaturationGap { saturation = min(100, max(-100, (missing * 100).rounded())) }
+            }
+            guard abs(gap) > LocalNeed.shownGap || mixed.contains(index + 1) || saturation != nil else { return nil }
+            let channel = DxOMapping.channel(for: predicted)
+            return LocalNeed(id: marker.id, number: index + 1, gap: gap,
+                             turn: ColorMath.signedAngle(from: DxOHue.fromSRGB(reached), to: DxOHue.fromSRGB(target)),
+                             channel: channel == .neutral ? DxOMapping.channel(for: marker.color) : channel,
+                             saturation: saturation)
+        }
+    }
+
+    /// What the grading aims one color at; nil when that aim has no hue for it.
+    func aimInput(for marker: Marker, aim: GradingTarget, harmony: HarmonyFit?) -> ColorGradingSuggestion.Input? {
+        let hue = marker.color.hsb.h
+        switch aim {
+        case .emphasize:
+            return nil
         case .harmony:
             guard let fit = harmony else { return nil }
-            inputs = markers.map {
-                let hue = $0.color.hsb.h
-                if let target = $0.targetHue { return .init(color: $0.color, share: $0.share, targetHue: target) }
-                return .init(color: $0.color, share: $0.share, targetHue: isProtected($0) ? hue : hue + fit.shift(for: hue),
-                             isProtected: isProtected($0))
-            }
+            if let target = marker.manualTargetHue(harmony: fit) { return .init(color: marker.color, share: marker.share, targetHue: target) }
+            return .init(color: marker.color, share: marker.share, targetHue: isProtected(marker) ? hue : hue + fit.shift(for: hue),
+                         isProtected: isProtected(marker))
         case .series:
-            for marker in markers {
-                if marker.color.chroma < DxOMapping.neutralChroma {
-                    // Greys have no target, but the grading must not tint them.
-                    inputs.append(.init(color: marker.color, share: marker.share, targetHue: marker.color.hsb.h))
-                } else if let target = marker.targetHue {
-                    inputs.append(.init(color: marker.color, share: marker.share, targetHue: target))
-                } else if isProtected(marker) {
-                    inputs.append(.init(color: marker.color, share: marker.share, targetHue: marker.color.hsb.h, isProtected: true))
-                } else if let shift = seriesMatch(for: marker)?.hueShift {
-                    inputs.append(.init(color: marker.color, share: marker.share, targetHue: marker.color.hsb.h + shift))
-                }
-            }
+            // Greys have no target, but the grading must not tint them.
+            if marker.color.chroma < DxOMapping.neutralChroma { return .init(color: marker.color, share: marker.share, targetHue: hue) }
+            if let target = marker.targetHue { return .init(color: marker.color, share: marker.share, targetHue: target) }
+            if isProtected(marker) { return .init(color: marker.color, share: marker.share, targetHue: hue, isProtected: true) }
+            return seriesMatch(for: marker)?.hueShift.map { .init(color: marker.color, share: marker.share, targetHue: hue + $0) }
         case .separation:
-            inputs = markers.map { marker in
-                let hue = marker.color.hsb.h
-                if let target = marker.targetHue { return .init(color: marker.color, share: marker.share, targetHue: target) }
-                if let shift = separationShift(for: marker) {
-                    return .init(color: marker.color, share: marker.share, targetHue: hue + shift)
-                }
-                return .init(color: marker.color, share: marker.share, targetHue: hue, isProtected: separationHolds(marker))
-            }
-            return GradingRequest(aim: .hues(inputs, guardingGreys: true), strength: gradingStrength, style: setup.style, scale: setup.amount)
+            if let target = marker.targetHue { return .init(color: marker.color, share: marker.share, targetHue: target) }
+            if let shift = separationShift(for: marker) { return .init(color: marker.color, share: marker.share, targetHue: hue + shift) }
+            return .init(color: marker.color, share: marker.share, targetHue: hue, isProtected: separationHolds(marker))
         }
-        return GradingRequest(aim: .hues(inputs, guardingGreys: false), strength: gradingStrength, style: setup.style, scale: setup.amount)
+    }
+
+    /// HSL Saturation per channel for the saturations set by hand. Like the hue turns it follows an amount below 1.
+    var handSaturations: [DxOChannel: Double] { handSaturations(for: currentChoices) }
+
+    func handSaturations(for setup: GradeVariant) -> [DxOChannel: Double] {
+        let fit = harmonyFit(choice: setup.harmony, rotation: setup.harmonyRotation, space: setup.hueSpace)
+        guard effectiveTarget(setup.target, harmony: fit) != .emphasize else { return [:] }
+        return HSLSuggestion.saturations(from: markers.map { marker in
+            .init(color: marker.color, share: marker.share,
+                  saturation: marker.targetSaturation.map { $0 * 100 * min(setup.amount, 1) },
+                  holds: isProtected(marker) && marker.targetSaturation == nil)
+        })
+    }
+
+    /// All HSL Saturation of the suggestion: what the intention asks for, and over it what was set by hand.
+    var hslSaturations: [DxOChannel: Double] {
+        (activeSteering?.option.saturation ?? [:]).merging(handSaturations) { _, byHand in byHand }
     }
 
     /// Per channel of PhotoLab's HSL tool, how far its Hue handle should turn (degrees on PhotoLab's ring;
@@ -206,7 +254,7 @@ extension AnalysisModel {
             case .emphasize: nil
             }
             // Less than 1 turns part of the way; more than 1 would only turn the color past its target.
-            let shift = (aim == .emphasize ? nil : marker.manualShift() ?? (isProtected(marker) ? nil : target)).map { $0 * min(setup.amount, 1) }
+            let shift = (aim == .emphasize ? nil : marker.manualShift(harmony: aim == .harmony ? fit : nil) ?? (isProtected(marker) ? nil : target)).map { $0 * min(setup.amount, 1) }
             return HSLSuggestion.Input(number: index + 1, color: marker.color, share: marker.share, hueShift: shift,
                                        holds: aim == .separation && shift == nil && separationHolds(marker))
         }

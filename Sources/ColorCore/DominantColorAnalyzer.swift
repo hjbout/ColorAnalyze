@@ -12,6 +12,22 @@ public struct DominantColor: Sendable {
     public var isAccent = false
 }
 
+/// What makes a color worth a marker.
+public enum ColorSelection: String, CaseIterable, Identifiable, Sendable {
+    /// The colors that cover the most of the photo.
+    case area
+    /// The outspoken colors of the photo, as far apart in hue as it has them.
+    case distinctive
+
+    public var id: Self { self }
+    public var title: String {
+        switch self {
+        case .area: "Area"
+        case .distinctive: "Distinctive"
+        }
+    }
+}
+
 public enum DominantColorAnalyzer {
     /// OKLab distance below which over-clustered colors are merged.
     public static let mergeThreshold: Float = 0.05
@@ -25,9 +41,12 @@ public enum DominantColorAnalyzer {
     /// Finds up to `count` dominant colors, sorted by share (largest first).
     /// `weights` (one per pixel, e.g. 1 + strength × saliency) make the subject count
     /// more: they steer the clusters, the shares and where the markers land.
-    public static func analyze(_ buffer: PixelBuffer, count: Int, accents: Int = 0, weights: [Float]? = nil) -> [DominantColor] {
+    /// With `.distinctive` the colors are the outspoken ones instead, and `accents` has no meaning.
+    public static func analyze(_ buffer: PixelBuffer, count: Int, accents: Int = 0, weights: [Float]? = nil,
+                               selection: ColorSelection = .area) -> [DominantColor] {
         let n = buffer.lab.count
         guard n > 0, count > 0 else { return [] }
+        guard selection == .area else { return distinctive(buffer, count: count, weights: weights) }
         guard accents > 0 else { return dominant(buffer, count: count, weights: weights) }
 
         // The accents come out of the same number of colors: the dominant ones are found first, then each accent is the
@@ -248,6 +267,144 @@ extension DominantColorAnalyzer {
         return DominantColor(centroid: merged.centroids[best.cluster],
                              share: Double(counts[best.cluster] ?? 0) / Double(n),
                              location: best.location, isAccent: true)
+    }
+}
+
+// MARK: Distinctive colors
+
+extension DominantColorAnalyzer {
+    /// OKLab lightness outside which a pixel has no hue to go by: it is mostly noise there.
+    public static let distinctiveLightness: ClosedRange<Float> = 0.15...0.97
+    /// The chroma a pixel must have at least, which follows the photo: from what counts for a harmony to what counts as an accent.
+    public static let distinctiveChroma: ClosedRange<Float> = 0.03...0.06
+    /// Degrees of OKLab hue between two distinctive colors, as long as the photo has other hues.
+    public static let distinctiveHueGap = 20.0
+    /// Degrees of hue from which a color counts as fully different.
+    public static let distinctiveFullHueGap = 60.0
+    /// OKLab lightness between two colors of about the same hue, once the photo has no other hues.
+    public static let distinctiveLightnessGap: Float = 0.2
+
+    /// The chroma a pixel of this photo must have to be a candidate: half of what the upper quarter of its pixels reach.
+    static func distinctiveChromaFloor(_ chromas: [Float]) -> Float {
+        guard !chromas.isEmpty else { return distinctiveChroma.lowerBound }
+        let upperQuarter = chromas.sorted()[chromas.count * 3 / 4]
+        return min(distinctiveChroma.upperBound, max(distinctiveChroma.lowerBound, upperQuarter / 2))
+    }
+
+    /// The hue of a color with the chroma drawn in toward the wheel's rim, so pale colors of different hues stay apart while
+    /// clustering, and with little of the lightness: a lighter version of a hue is not another color.
+    private static func hueSpacePoint(_ p: SIMD3<Float>, chroma: Float) -> SIMD3<Float> {
+        let scale = 1 / max(chroma, 1e-4).squareRoot()
+        return SIMD3(p.x * 0.3, p.y * scale, p.z * scale)
+    }
+
+    private static func hueAngle(_ p: SIMD3<Float>) -> Double { Double(atan2(p.z, p.y)) * 180 / .pi }
+
+    /// A cluster of candidates that can be a color of its own.
+    private struct DistinctiveCandidate {
+        var cluster: Int
+        var centroid: SIMD3<Float>
+        var share: Double
+        var fill: Double
+        var chroma: Double { Double((centroid.y * centroid.y + centroid.z * centroid.z).squareRoot()) }
+    }
+
+    /// Up to `count` outspoken colors. The strongest comes first; each next one is the most vivid coherent patch that lies
+    /// furthest in hue from those chosen, so colors that matter to the eye and to a harmony get a marker whatever their area.
+    /// What the photo does not have is left to the dominant colors.
+    static func distinctive(_ buffer: PixelBuffer, count: Int, weights: [Float]?) -> [DominantColor] {
+        let n = buffer.lab.count
+        var picks: [DominantColor] = []
+        var chromas = [Float](repeating: 0, count: n)
+        var inRange: [Float] = []
+        for (i, p) in buffer.lab.enumerated() {
+            chromas[i] = (p.y * p.y + p.z * p.z).squareRoot()
+            if distinctiveLightness.contains(p.x) { inRange.append(chromas[i]) }
+        }
+        let floor = distinctiveChromaFloor(inRange)
+
+        var points: [SIMD3<Float>] = []
+        var pointWeights: [Float] = []
+        var pointIndex: [Int] = []
+        for (i, p) in buffer.lab.enumerated() where distinctiveLightness.contains(p.x) && chromas[i] >= floor {
+            points.append(hueSpacePoint(p, chroma: chromas[i]))
+            pointWeights.append(chromas[i] * (weights?[i] ?? 1))
+            pointIndex.append(i)
+        }
+
+        if points.count >= max(4, Int(Double(n) * accentMinimumShare)) {
+            let km = KMeans.clusterBest(points, weights: pointWeights, k: min(count * 3, points.count), restarts: restarts)
+            let merged = mergeClose(centroids: km.centroids, mass: km.mass, threshold: mergeThreshold)
+            // A color is what its cluster is at its most vivid: vivid pixels count most for its value and for the marker's spot.
+            var assignments = [Int](repeating: -1, count: n)
+            var vividness = [Float](repeating: 0, count: n)
+            var sums = [Int: SIMD3<Float>](), masses = [Int: Float](), counts = [Int: Int]()
+            for (k, i) in pointIndex.enumerated() {
+                let cluster = merged.label[km.assignments[k]]
+                let weight = chromas[i] * chromas[i]
+                assignments[i] = cluster
+                vividness[i] = weight * (weights?[i] ?? 1)
+                sums[cluster, default: .zero] += buffer.lab[i] * weight
+                masses[cluster, default: 0] += weight
+                counts[cluster, default: 0] += 1
+            }
+
+            var candidates: [DistinctiveCandidate] = []
+            for cluster in merged.ranked {
+                guard let pixels = counts[cluster], Double(pixels) >= Double(n) * accentMinimumShare,
+                      let sum = sums[cluster], let mass = masses[cluster] else { continue }
+                let centroid = sum / mass
+                // Coherence is judged on plain pixels, whatever the weights say.
+                let fill = bestPatch(of: cluster, assignments: assignments, weights: nil, centroid: centroid, buffer: buffer).fill
+                guard fill >= accentMinimumFill else { continue }
+                candidates.append(.init(cluster: cluster, centroid: centroid, share: Double(pixels) / Double(n), fill: fill))
+            }
+
+            var chosen: [DistinctiveCandidate] = []
+            while chosen.count < count, let next = nextDistinctive(among: candidates, chosen: chosen) {
+                chosen.append(next)
+                candidates.removeAll { $0.cluster == next.cluster }
+            }
+            picks = chosen.map {
+                DominantColor(centroid: $0.centroid, share: $0.share,
+                              location: bestLocation(of: $0.cluster, assignments: assignments, weights: vividness,
+                                                     centroid: $0.centroid, buffer: buffer))
+            }
+        }
+
+        // A photo with few colors keeps the number asked for: the rest are its dominant colors, as far as they are others.
+        if picks.count < count {
+            for color in dominant(buffer, count: count, weights: weights) where picks.count < count {
+                guard color.share >= accentMinimumShare,
+                      picks.allSatisfy({ ColorMath.distanceSquared($0.centroid, color.centroid) >= mergeThreshold * mergeThreshold }) else { continue }
+                picks.append(color)
+            }
+        }
+        return picks
+    }
+
+    /// The candidate that adds the most to those chosen; nil when the rest repeat them.
+    private static func nextDistinctive(among candidates: [DistinctiveCandidate], chosen: [DistinctiveCandidate]) -> DistinctiveCandidate? {
+        guard !chosen.isEmpty else {
+            return candidates.max { $0.chroma * $0.share.squareRoot() * $0.fill < $1.chroma * $1.share.squareRoot() * $1.fill }
+        }
+        func hueGap(_ candidate: DistinctiveCandidate) -> Double {
+            chosen.map { abs(ColorMath.signedAngle(from: hueAngle($0.centroid), to: hueAngle(candidate.centroid))) }.min() ?? 180
+        }
+        // Vividness counts most, then being another hue, up to where a hue is simply different; area counts a little, so
+        // that a large muted color (a blue sky) still gets a place next to the small vivid ones.
+        func score(_ candidate: DistinctiveCandidate) -> Double {
+            pow(candidate.chroma, 1.5) * min(hueGap(candidate), distinctiveFullHueGap) * candidate.fill * pow(candidate.share, 0.25)
+        }
+        let otherHues = candidates.filter { hueGap($0) >= distinctiveHueGap }
+        if let best = otherHues.max(by: { score($0) < score($1) }) { return best }
+
+        // No other hues left: the same hue counts when it is clearly lighter or darker, which is a contrast too.
+        func lightnessGap(_ candidate: DistinctiveCandidate) -> Float {
+            chosen.map { abs($0.centroid.x - candidate.centroid.x) }.min() ?? 1
+        }
+        return candidates.filter { lightnessGap($0) >= distinctiveLightnessGap }
+            .max { $0.chroma * Double(lightnessGap($0)) * $0.fill < $1.chroma * Double(lightnessGap($1)) * $1.fill }
     }
 }
 

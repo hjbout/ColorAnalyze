@@ -46,6 +46,7 @@ struct PhotoMarkerView: View {
                             .gesture(dragGesture(for: marker, in: rect))
                             .contextMenu {
                                 ReferenceMatchMenu(markerID: marker.id)
+                                AnchorHarmonyButton(marker: marker)
                                 Button(model.isProtected(marker) ? "Unprotect Color \(index + 1)" : "Protect Color \(index + 1) (keep its hue)") { model.toggleProtected(marker.id) }
                                 Button("Remove Marker \(index + 1)") { model.removeMarker(marker.id) }
                             }

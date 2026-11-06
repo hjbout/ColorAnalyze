@@ -178,10 +178,10 @@ extension AnalysisModel {
                 made[variant.id] = VariantPreview(image: nil, fitBefore: nil, fitAfter: nil, caveats: [])
                 continue
             }
-            let hsl = hslSuggestions(for: variant)
+            let hsl = hslSuggestions(for: variant), saturation = handSaturations(for: variant)
             made[variant.id] = await Task.detached(priority: .utility) {
                 let grading = request.run()
-                let settings = Self.gradeSettings(grading: grading, hsl: hsl)
+                let settings = Self.gradeSettings(grading: grading, hsl: hsl, saturation: saturation)
                 return VariantPreview(image: GradePreview.render(buffer, settings: settings), fitBefore: grading.fit?.before,
                                       fitAfter: grading.fit?.after, caveats: settings.modelCaveats)
             }.value

@@ -54,11 +54,13 @@ struct ColorListView: View {
     var body: some View {
         @Bindable var model = model
         let fit = model.harmony
+        let localNeeds = model.localNeeds
         List(selection: $model.selectedMarkerID) {
             Section {
                 ForEach(Array(model.markers.enumerated()), id: \.element.id) { index, marker in
                     ColorRow(number: index + 1, marker: marker, isProtected: model.isProtected(marker), protectionNote: model.protectionNote(for: marker), harmony: fit,
-                             after: model.afterColor(for: marker), series: model.seriesInfo(for: marker), referenceTitle: model.referenceTitle, afterLabel: model.afterLabel)
+                             after: model.afterColor(for: marker), series: model.seriesInfo(for: marker), referenceTitle: model.referenceTitle, afterLabel: model.afterLabel,
+                             localNeed: localNeeds.first { $0.id == marker.id })
                         .tag(marker.id)
                         // The whole row is the click target, also its empty parts and the text.
                         .contentShape(Rectangle())
@@ -72,6 +74,7 @@ struct ColorListView: View {
                         .contextMenu {
                             Button("Copy Hex") { copy(marker.color.hex) }
                             ReferenceMatchMenu(markerID: marker.id)
+                            AnchorHarmonyButton(marker: marker)
                         }
                 }
                 // The notes under the list are rows of their own, so they wrap and are never cut off (a Section footer is).
@@ -101,6 +104,17 @@ struct ColorListView: View {
             MouseDownMonitor.shared.start(model)
             DigitKeyMonitor.shared.start(model)
         }
+    }
+}
+
+/// Turns the harmony onto a color, from the menu of that color.
+struct AnchorHarmonyButton: View {
+    @Environment(AnalysisModel.self) private var model
+    let marker: Marker
+
+    var body: some View {
+        Button("Anchor Harmony Here") { model.anchorHarmony(on: marker.id) }
+            .disabled(model.harmony == nil || marker.color.chroma < DxOMapping.neutralChroma)
     }
 }
 
@@ -138,6 +152,8 @@ private struct ColorRow: View {
     let referenceTitle: String
     /// "After" for a graded version, "Predicted" for the preview.
     let afterLabel: String
+    /// Set when the grading cannot bring this color to its target on its own.
+    let localNeed: LocalNeed?
 
     var body: some View {
         let color = marker.color
@@ -212,6 +228,15 @@ private struct ColorRow: View {
                         gridLabel("Harmony")
                         Text(shiftDescription(hue: color.hsb.h, shift: shift, channel: channel))
                             .foregroundStyle(abs(shift) < 3 ? .green : .primary)
+                    }
+                }
+                if let localNeed {
+                    GridRow {
+                        gridLabel("Local")
+                        Text(localNeed.isShort ? "Needs a local adjustment: stays \(Int(abs(localNeed.gap).rounded()))° from its target"
+                             : localNeed.saturation != nil ? "Needs a local adjustment: its saturation stays off target"
+                             : "Needs a local adjustment: its HSL handle serves colors that want another turn")
+                            .foregroundStyle(.orange)
                     }
                 }
             }

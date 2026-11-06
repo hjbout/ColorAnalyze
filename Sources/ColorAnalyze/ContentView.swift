@@ -121,12 +121,23 @@ struct ContentView: View {
             // Analysis: how the colors are found.
             ToolbarItemGroup {
                 CountStepper(title: "Colors", value: $model.colorCount, range: 3...12,
-                             help: "Number of dominant colors to find")
+                             help: "Number of colors to find")
                     .disabled(model.image == nil)
 
+                Picker("Find Colors By", selection: $model.colorSelection) {
+                    ForEach(ColorSelection.allCases) { Text($0.title).tag($0) }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .frame(width: 104)
+                .disabled(model.image == nil)
+                .help("Distinctive: the outspoken colors, as far apart in hue as the photo has them, whatever their area. Area: the colors that cover the most. Changing this re-analyzes the photo and resets the markers.")
+
                 CountStepper(title: "Accents", value: $model.accentCount, range: 0...3,
-                             help: "How many of the colors are accents: small, striking colors that a ranking by area would pass over")
-                    .disabled(model.image == nil)
+                             help: model.colorSelection == .distinctive
+                                 ? "Only with Area: Distinctive already looks for the striking colors"
+                                 : "How many of the colors are accents: small, striking colors that a ranking by area would pass over")
+                    .disabled(model.image == nil || model.colorSelection == .distinctive)
 
                 Menu {
                     Picker("Subject Weighting", selection: $model.weighting) {

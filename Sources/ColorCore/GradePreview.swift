@@ -39,8 +39,9 @@ public struct GradePreviewSettings: Sendable, Equatable {
     /// HSL tool: Saturation and Luminance per channel (-100...100).
     public var hslSaturation: [DxOChannel: Double] = [:]
     public var hslLuminance: [DxOChannel: Double] = [:]
-    /// 1 = as suggested; more exaggerates the tints, to make a small suggestion visible. Hue turns are always
-    /// as suggested: they are large enough to see, and four times a turn of 30° is no preview of anything.
+    /// 1 = as suggested; more exaggerates the tints, the Light palette and HSL Saturation and Luminance, to make a small
+    /// suggestion visible (sliders stop at the end of their scale). Hue turns are always as suggested: they are large enough
+    /// to see, and four times a turn of 30° is no preview of anything.
     public var amount = 1.0
 
     public init(shadows: Tint = Tint(), midtones: Tint = Tint(), highlights: Tint = Tint(),
@@ -145,9 +146,13 @@ public enum GradePreview {
                 let l = Float(tint.luminance / 100 * settings.amount)
                 return l < 0 ? l * Self.negativeLuminanceGain : l
             }
-            toneGrid = settings.toneSliders.contains { $0 != 0 } ? Self.toneGrid(settings.toneSliders.map { Float($0 / 100) }) : []
+            // A slider of PhotoLab stays on its scale, however much the preview exaggerates it.
+            func exaggerated(_ value: Double) -> Double {
+                settings.amount == 1 ? value : min(100, max(-100, value * settings.amount))
+            }
+            toneGrid = settings.toneSliders.contains { $0 != 0 } ? Self.toneGrid(settings.toneSliders.map { Float(exaggerated($0) / 100) }) : []
             contrastGrid = settings.contrast != 0
-                ? Self.sampledGrid([(Float(settings.contrast / 100), GradePreview.contrastSamples)]) : []
+                ? Self.sampledGrid([(Float(exaggerated(settings.contrast) / 100), GradePreview.contrastSamples)]) : []
             hasWheels = tintVectors.contains { $0 != .zero } || luminances.contains { $0 != 0 } || !masterGrids.isEmpty
             if settings.balance == 0 {
                 tintGrids = Self.curveGrid
@@ -164,8 +169,8 @@ public enum GradePreview {
             let saturations = settings.hslSaturation.filter { abs($0.value) >= 0.01 }
             let luminances = settings.hslLuminance.filter { abs($0.value) >= 0.01 }
             hasHSLScale = !saturations.isEmpty || !luminances.isEmpty
-            saturationScales = Self.perDegree(saturations.mapValues { $0 / 100 })
-            luminanceScales = Self.perDegree(luminances.mapValues { $0 / 100 })
+            saturationScales = Self.perDegree(saturations.mapValues { exaggerated($0) / 100 })
+            luminanceScales = Self.perDegree(luminances.mapValues { exaggerated($0) / 100 })
         }
 
         /// Selective Tone of the Light palette: the three channels are scaled by the gain of their mean (a colored pixel keeps its
@@ -294,11 +299,14 @@ public enum GradePreview {
         /// The graded color of a pixel, as linear sRGB; `linear` and `lab` are the same color.
         public func applyLinear(linear input: SIMD3<Float>, lab inputLab: SIMD3<Float>) -> SIMD3<Float> {
             var linear = input
-            let lab = inputLab
+            // The hue turn and HSL rebuild the pixel from its OKLab color, so they need it as the steps before them left it.
+            let changedBeforeHue = !toneGrid.isEmpty || !contrastGrid.isEmpty
             if !toneGrid.isEmpty { linear = toned(linear) }
             if !contrastGrid.isEmpty { linear = contrasted(linear) }
-            if hasHueShift { linear = turnedHue(linear: linear, lab: lab) }
-            if hasHSLScale { linear = scaled(linear: linear, lab: lab) }
+            if hasHueShift { linear = turnedHue(linear: linear, lab: changedBeforeHue ? ColorMath.linearToOKLab(linear) : inputLab) }
+            if hasHSLScale {
+                linear = scaled(linear: linear, lab: changedBeforeHue || hasHueShift ? ColorMath.linearToOKLab(linear) : inputLab)
+            }
             if hasWheels {
                 var x = Self.multiply(GradePreview.toWide, linear)
                 var added = SIMD3<Float>.zero

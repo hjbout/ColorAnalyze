@@ -195,6 +195,21 @@ public struct HarmonyFit: Sendable, Equatable {
         targets.map { space.rgbHue(atPosition: $0) }
     }
 
+    /// The sRGB hue a color was aimed at by hand: a hue beats a spoke, which turns with the harmony. A spoke the harmony does
+    /// not have counts as no target.
+    public static func manualTarget(hue: Double?, spoke: Int?, harmony: HarmonyFit?) -> Double? {
+        if let hue { return hue }
+        guard let spoke, let hues = harmony?.targetRGBHues, hues.indices.contains(spoke) else { return nil }
+        return hues[spoke]
+    }
+
+    /// The number of the target nearest to a position on the wheel, when it lies within `reach` degrees.
+    public func spoke(near position: Double, within reach: Double) -> Int? {
+        let distances = targets.map { abs(ColorMath.signedAngle(from: position, to: $0)) }
+        guard let nearest = distances.indices.min(by: { distances[$0] < distances[$1] }), distances[nearest] <= reach else { return nil }
+        return nearest
+    }
+
     /// Signed distance (degrees on the wheel of `space`) from an sRGB hue to its nearest target.
     public func signedDistance(from rgbHue: Double) -> Double {
         Self.signedDistance(from: space.position(ofRGBHue: rgbHue), targets: targets, tolerance: tolerance)
@@ -250,9 +265,15 @@ public enum HarmonyDetector {
 
     /// The harmony that best explains the hues, preferring simpler templates.
     public static func detect(_ inputs: [HarmonyInput], space: HueSpace = .rgb, tolerance: Double = 0) -> HarmonyFit? {
+        ranked(inputs, space: space, tolerance: tolerance).first
+    }
+
+    /// Every harmony at its best rotation, the one that explains the hues best first (as `detect` weighs them).
+    public static func ranked(_ inputs: [HarmonyInput], space: HueSpace = .rgb, tolerance: Double = 0) -> [HarmonyFit] {
         HarmonyKind.allCases
             .compactMap { kind in fit(kind, to: inputs, space: space, tolerance: tolerance).map { (fit: $0, cost: cost(of: $0)) } }
-            .min { $0.cost < $1.cost }?.fit
+            .sorted { $0.cost < $1.cost }
+            .map(\.fit)
     }
 
     private static func cost(of fit: HarmonyFit) -> Double {

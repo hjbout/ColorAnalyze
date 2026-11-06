@@ -1671,7 +1671,258 @@ import Testing
     }
 }
 
+@Suite struct DistinctiveColorTests {
+    /// A buffer of rectangles of one color each on a background.
+    static func buffer(_ background: SRGBColor, _ patches: [(rect: (x: Int, y: Int, w: Int, h: Int), color: SRGBColor)], size: Int = 100) -> PixelBuffer {
+        var pixels = [SIMD3<Float>](repeating: background.linear, count: size * size)
+        for patch in patches {
+            for y in patch.rect.y..<(patch.rect.y + patch.rect.h) {
+                for x in patch.rect.x..<(patch.rect.x + patch.rect.w) { pixels[y * size + x] = patch.color.linear }
+            }
+        }
+        return PixelBuffer(width: size, height: size, linear: pixels)
+    }
+
+    static func hue(_ color: DominantColor) -> Double {
+        ColorMath.normalizeDegrees(Double(atan2(color.centroid.z, color.centroid.y)) * 180 / .pi)
+    }
+
+    static let green = SRGBColor.fromHSB(h: 120, s: 0.6, b: 0.6), red = SRGBColor.fromHSB(h: 5, s: 0.7, b: 0.7)
+
+    @Test func smallVividColorsBeatALargeDarkArea() {
+        let dark = SRGBColor(r: 0.05, g: 0.05, b: 0.04)
+        let picture = Self.buffer(dark, [((10, 10, 15, 15), Self.green), ((60, 60, 15, 15), Self.red)])
+        let colors = DominantColorAnalyzer.analyze(picture, count: 3, selection: .distinctive)
+        let hues = colors.prefix(2).map(Self.hue)
+        #expect(hues.contains { abs(ColorMath.signedAngle(from: $0, to: Self.hueOf(Self.green))) < 5 })
+        #expect(hues.contains { abs(ColorMath.signedAngle(from: $0, to: Self.hueOf(Self.red))) < 5 })
+        // By area the dark is first.
+        #expect(DominantColorAnalyzer.analyze(picture, count: 3).first.map { $0.share > 0.9 } == true)
+    }
+
+    static func hueOf(_ color: SRGBColor) -> Double {
+        let lab = color.oklab
+        return ColorMath.normalizeDegrees(Double(atan2(lab.z, lab.y)) * 180 / .pi)
+    }
+
+    @Test func aHueInThreeLightnessesDoesNotPushOutOtherHues() {
+        let dark = SRGBColor.fromHSB(h: 120, s: 0.6, b: 0.35), mid = SRGBColor.fromHSB(h: 120, s: 0.6, b: 0.55), light = SRGBColor.fromHSB(h: 120, s: 0.6, b: 0.8)
+        let grey = SRGBColor(r: 0.4, g: 0.4, b: 0.4)
+        let picture = Self.buffer(grey, [((0, 0, 30, 30), dark), ((35, 0, 30, 30), mid), ((70, 0, 30, 30), light), ((40, 60, 12, 12), Self.red)])
+        let colors = DominantColorAnalyzer.analyze(picture, count: 2, selection: .distinctive)
+        #expect(colors.count == 2)
+        #expect(abs(ColorMath.signedAngle(from: Self.hue(colors[0]), to: Self.hue(colors[1]))) > 60)
+    }
+
+    @Test func specksAreNotColors() {
+        let grey = SRGBColor(r: 0.4, g: 0.41, b: 0.4)
+        var patches: [(rect: (x: Int, y: Int, w: Int, h: Int), color: SRGBColor)] = [((20, 20, 30, 30), Self.green)]
+        for i in 0..<8 { patches.append(((60 + i * 4, 70, 1, 1), Self.red)) }
+        let colors = DominantColorAnalyzer.analyze(Self.buffer(grey, patches), count: 3, selection: .distinctive)
+        #expect(!colors.contains { abs(ColorMath.signedAngle(from: Self.hue($0), to: Self.hueOf(Self.red))) < 15 })
+    }
+
+    @Test func aGreyPhotoStillGetsItsColors() {
+        let size = 60
+        var pixels: [SIMD3<Float>] = []
+        for y in 0..<size {
+            for _ in 0..<size {
+                let v = 0.1 + 0.8 * Double(y) / Double(size)
+                pixels.append(SRGBColor(r: v, g: v, b: v).linear)
+            }
+        }
+        let colors = DominantColorAnalyzer.analyze(PixelBuffer(width: size, height: size, linear: pixels), count: 4, selection: .distinctive)
+        #expect(colors.count == 4)
+    }
+
+    @Test func theResultIsRepeatable() {
+        let picture = Self.buffer(SRGBColor(r: 0.3, g: 0.3, b: 0.3), [((10, 10, 20, 20), Self.green), ((60, 60, 20, 20), Self.red)])
+        let first = DominantColorAnalyzer.analyze(picture, count: 3, selection: .distinctive).map(\.centroid)
+        #expect(first == DominantColorAnalyzer.analyze(picture, count: 3, selection: .distinctive).map(\.centroid))
+    }
+
+    @Test func theChromaFloorFollowsThePhoto() {
+        #expect(DominantColorAnalyzer.distinctiveChromaFloor([Float](repeating: 0.02, count: 8)) == 0.03)
+        #expect(DominantColorAnalyzer.distinctiveChromaFloor([Float](repeating: 0.09, count: 8)) == 0.045)
+        #expect(DominantColorAnalyzer.distinctiveChromaFloor([Float](repeating: 0.3, count: 8)) == 0.06)
+    }
+
+    @Test func aSessionRemembersHowItsColorsWereFound() throws {
+        let session = Session(photo: "a.jpg", colorCount: 5, markers: [], selection: "distinctive")
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .deferredToDate
+        #expect(try decoder.decode(Session.self, from: JSONEncoder().encode(session)).selection == "distinctive")
+    }
+}
+
+@Suite struct TargetSaturationTests {
+    static let orange = SRGBColor.fromHSB(h: 25, s: 0.7, b: 0.8), blue = SRGBColor.fromHSB(h: 225, s: 0.7, b: 0.7)
+
+    @Test func aChannelGetsWhatItsColorAsksFor() {
+        let result = HSLSuggestion.saturations(from: [.init(color: Self.orange, share: 0.3, saturation: 20), .init(color: Self.blue, share: 0.3, saturation: nil)])
+        #expect(result == [DxOMapping.channel(for: Self.orange): 20])
+    }
+
+    @Test func colorsThatAskNothingDoNotDiluteAChoice() {
+        let other = SRGBColor.fromHSB(h: 27, s: 0.6, b: 0.7)
+        let result = HSLSuggestion.saturations(from: [.init(color: Self.orange, share: 0.1, saturation: 30), .init(color: other, share: 0.9, saturation: nil)])
+        #expect(result[DxOMapping.channel(for: Self.orange)] == 30)
+    }
+
+    @Test func colorsInAChannelCountByShare() {
+        let other = SRGBColor.fromHSB(h: 27, s: 0.6, b: 0.7)
+        let result = HSLSuggestion.saturations(from: [.init(color: Self.orange, share: 0.75, saturation: 40), .init(color: other, share: 0.25, saturation: 0)])
+        #expect(result[DxOMapping.channel(for: Self.orange)] == 30)
+    }
+
+    @Test func aColorThatMustStayKeepsItsChannelAsItIs() {
+        let other = SRGBColor.fromHSB(h: 27, s: 0.6, b: 0.7)
+        #expect(HSLSuggestion.saturations(from: [.init(color: Self.orange, share: 0.5, saturation: 30), .init(color: other, share: 0.2, saturation: nil, holds: true)]).isEmpty)
+    }
+
+    @Test func greysHaveNoChannelToSaturate() {
+        let grey = SRGBColor(r: 0.5, g: 0.5, b: 0.5)
+        #expect(HSLSuggestion.saturations(from: [.init(color: grey, share: 0.5, saturation: 30)]).isEmpty)
+    }
+
+    @Test func theSliderScalesTheChromaAsAsked() {
+        let color = SRGBColor(r: 0.62, g: 0.46, b: 0.38)
+        let channel = DxOMapping.channel(for: color)
+        let linear = color.linear
+        let plan = GradePreview.Plan(GradePreviewSettings(hslSaturation: [channel: 20]))
+        let after = ColorMath.linearToOKLab(plan.applyLinear(linear: linear, lab: ColorMath.linearToOKLab(linear)))
+        let chroma = Double((after.y * after.y + after.z * after.z).squareRoot())
+        #expect(chroma / color.chroma > 1.1)
+    }
+
+    @Test func aSaturationSurvivesASessionAndOlderSessionsHaveNone() throws {
+        let marker = Session.Marker(x: 0.1, y: 0.2, hex: "#112233", targetSaturation: -0.25)
+        #expect(try JSONDecoder().decode(Session.Marker.self, from: JSONEncoder().encode(marker)).targetSaturation == -0.25)
+        let old = Data(##"{"x":0.1,"y":0.2,"hex":"#112233"}"##.utf8)
+        #expect(try JSONDecoder().decode(Session.Marker.self, from: old).targetSaturation == nil)
+    }
+}
+
+@Suite struct WheelLanesTests {
+    @Test func dotsThatDoNotOverlapStayInTheFirstLane() {
+        #expect(WheelLanes.assign(positions: [0, 90, 180], widths: [10, 10, 10], count: 3) == [0, 0, 0])
+    }
+
+    @Test func overlappingDotsMoveInward() {
+        #expect(WheelLanes.assign(positions: [100, 104, 108, 300], widths: [10, 10, 10, 10], count: 3) == [0, 1, 2, 0])
+    }
+
+    @Test func overlapIsFoundAcrossZero() {
+        #expect(Set(WheelLanes.assign(positions: [358, 3], widths: [10, 10], count: 2)) == [0, 1])
+    }
+
+    @Test func dotsBeyondTheLastLaneStayInIt() {
+        #expect(WheelLanes.assign(positions: [10, 10, 10], widths: [10, 10, 10], count: 2).max() == 1)
+    }
+
+    @Test func theOrderOfTheDotsDoesNotMatter() {
+        let lanes = WheelLanes.assign(positions: [100, 104], widths: [10, 10], count: 2)
+        #expect(WheelLanes.assign(positions: [104, 100], widths: [10, 10], count: 2) == lanes.reversed())
+    }
+}
+
+@Suite struct HarmonyGuideTests {
+    static let inputs = [HarmonyInput(hue: 30, weight: 1), HarmonyInput(hue: 210, weight: 1)]
+
+    @Test func theRankingStartsWithWhatIsDetected() {
+        let ranked = HarmonyDetector.ranked(Self.inputs)
+        #expect(ranked.count == HarmonyKind.allCases.count)
+        #expect(ranked.first == HarmonyDetector.detect(Self.inputs))
+        #expect(ranked.first?.kind == .complementary)
+    }
+
+    @Test func noColorsRankNothing() {
+        #expect(HarmonyDetector.ranked([]).isEmpty)
+    }
+
+    @Test func aSpokeIsFoundOnlyWithinReach() {
+        let fit = HarmonyFit(kind: .square, rotation: 10, deviation: 0)
+        #expect(fit.spoke(near: 103, within: 4) == 1)
+        #expect(fit.spoke(near: 110, within: 4) == nil)
+        #expect(fit.spoke(near: 358, within: 180) == 0)
+        #expect(fit.spoke(near: 8, within: 4) == 0)
+    }
+
+    @Test func aHueSetByHandBeatsASpokeAndAMissingSpokeIsNoTarget() {
+        let fit = HarmonyFit(kind: .complementary, rotation: 20, deviation: 0)
+        #expect(HarmonyFit.manualTarget(hue: 77, spoke: 1, harmony: fit) == 77)
+        #expect(HarmonyFit.manualTarget(hue: nil, spoke: 1, harmony: fit) == 200)
+        #expect(HarmonyFit.manualTarget(hue: nil, spoke: 3, harmony: fit) == nil)
+        #expect(HarmonyFit.manualTarget(hue: nil, spoke: 1, harmony: nil) == nil)
+        #expect(HarmonyFit.manualTarget(hue: nil, spoke: nil, harmony: fit) == nil)
+    }
+
+    @Test func aSpokeTargetTurnsWithTheHarmony() {
+        let before = HarmonyFit(kind: .square, rotation: 0, deviation: 0), after = HarmonyFit(kind: .square, rotation: 30, deviation: 0)
+        #expect(HarmonyFit.manualTarget(hue: nil, spoke: 2, harmony: before) == 180)
+        #expect(HarmonyFit.manualTarget(hue: nil, spoke: 2, harmony: after) == 210)
+    }
+
+    @Test func aTargetSpokeSurvivesASessionAndOlderSessionsHaveNone() throws {
+        let marker = Session.Marker(x: 0.1, y: 0.2, hex: "#112233", targetSpoke: 2)
+        let data = try JSONEncoder().encode(marker)
+        #expect(try JSONDecoder().decode(Session.Marker.self, from: data).targetSpoke == 2)
+        let old = Data(##"{"x":0.1,"y":0.2,"hex":"#112233","targetHue":42}"##.utf8)
+        let decoded = try JSONDecoder().decode(Session.Marker.self, from: old)
+        #expect(decoded.targetSpoke == nil && decoded.targetHue == 42)
+    }
+}
+
 @Suite struct GradePreviewTests {
+    /// The graded pixel as OKLab, for what one step of the plan must leave of the steps before it.
+    static func gradedLab(_ rgb: SRGBColor, _ settings: GradePreviewSettings) -> SIMD3<Float> {
+        let linear = rgb.linear
+        return ColorMath.linearToOKLab(GradePreview.Plan(settings).applyLinear(linear: linear, lab: ColorMath.linearToOKLab(linear)))
+    }
+
+    @Test func theAmountExaggeratesToneAndHSLButNotHueTurns() {
+        let pixel = SRGBColor(r: 0.62, g: 0.46, b: 0.38)
+        func lightness(_ settings: GradePreviewSettings) -> Float { Self.gradedLab(pixel, settings).x }
+        func chroma(_ settings: GradePreviewSettings) -> Float {
+            let lab = Self.gradedLab(pixel, settings)
+            return (lab.y * lab.y + lab.z * lab.z).squareRoot()
+        }
+        func hue(_ settings: GradePreviewSettings) -> Double {
+            let lab = Self.gradedLab(pixel, settings)
+            return Double(atan2(lab.z, lab.y)) * 180 / .pi
+        }
+        // Same as the slider at twice the value.
+        #expect(abs(lightness(GradePreviewSettings(amount: 2, toneShadows: 20)) - lightness(GradePreviewSettings(toneShadows: 40))) < 1e-4)
+        #expect(abs(lightness(GradePreviewSettings(amount: 2, contrast: 20)) - lightness(GradePreviewSettings(contrast: 40))) < 1e-4)
+        #expect(abs(chroma(GradePreviewSettings(amount: 2, hslSaturation: [.orange: 15, .red: 15]))
+                    - chroma(GradePreviewSettings(hslSaturation: [.orange: 30, .red: 30]))) < 1e-4)
+        #expect(lightness(GradePreviewSettings(amount: 2, toneMidtones: 30)) != lightness(GradePreviewSettings(toneMidtones: 30)))
+        // A slider stops at the end of its scale.
+        #expect(abs(lightness(GradePreviewSettings(amount: 4, toneShadows: 49)) - lightness(GradePreviewSettings(toneShadows: 100))) < 1e-4)
+        // Hue turns stay as suggested.
+        let turns: [DxOChannel: Double] = [.orange: 20, .red: 20]
+        #expect(abs(hue(GradePreviewSettings(hueShifts: turns, amount: 4)) - hue(GradePreviewSettings(hueShifts: turns))) < 1e-3)
+    }
+
+    @Test func aHueTurnKeepsTheToneBeforeIt() {
+        let pixel = SRGBColor(r: 0.72, g: 0.32, b: 0.16)
+        let toned = Self.gradedLab(pixel, GradePreviewSettings(toneMidtones: 60))
+        let turned = Self.gradedLab(pixel, GradePreviewSettings(hueShifts: [.orange: 20, .red: 20], toneMidtones: 60))
+        #expect(abs(toned.x - Self.gradedLab(pixel, GradePreviewSettings()).x) > 0.02)
+        #expect(abs(turned.x - toned.x) < 0.005)
+    }
+
+    /// On a pale color, so the result stays inside sRGB: clipping would turn the hue by itself.
+    @Test func hslSaturationKeepsTheHueTurnBeforeIt() {
+        let pixel = SRGBColor(r: 0.62, g: 0.46, b: 0.38)
+        func hue(_ lab: SIMD3<Float>) -> Double { Double(atan2(lab.z, lab.y)) * 180 / .pi }
+        let turns: [DxOChannel: Double] = [.orange: 20, .red: 20]
+        let turned = Self.gradedLab(pixel, GradePreviewSettings(hueShifts: turns))
+        let both = Self.gradedLab(pixel, GradePreviewSettings(hueShifts: turns, hslSaturation: [.orange: 20, .red: 20]))
+        #expect(abs(hue(turned) - hue(Self.gradedLab(pixel, GradePreviewSettings()))) > 5)
+        #expect(abs(hue(both) - hue(turned)) < 1.5)
+    }
+
     /// What the plan makes of an 8-bit sRGB color, as 8-bit sRGB.
     static func graded(_ rgb: [Int], _ settings: GradePreviewSettings) -> [Int] {
         let color = SRGBColor(r: Double(rgb[0]) / 255, g: Double(rgb[1]) / 255, b: Double(rgb[2]) / 255)
