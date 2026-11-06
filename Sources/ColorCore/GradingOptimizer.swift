@@ -223,15 +223,23 @@ extension ColorGradingSuggestion {
         let afterAsFound = scale != 1 ? problem.meanErrors(x).after : nil
         // The whole grading applied less or more than found (the amount slider with the Neutral style).
         if scale != 1 {
-            for r in 0..<3 {
-                x[3 * r + 1] = min(100, x[3 * r + 1] * scale)
-                x[3 * r + 2] = max(-100, min(100, x[3 * r + 2] * scale))
+            // A protected color must not drift further than it does at amount 1 (the optimizer only holds it softly):
+            // more than 1 is limited to what keeps it in place.
+            let scale = scale > 1 ? problem.largestScale(of: x, upTo: scale) : scale
+            func scaled(_ x: [Double], by scale: Double) -> [Double] {
+                var x = x
+                for r in 0..<3 {
+                    x[3 * r + 1] = min(100, x[3 * r + 1] * scale)
+                    x[3 * r + 2] = max(-100, min(100, x[3 * r + 2] * scale))
+                }
+                x[9] = max(-100, min(100, x[9] * scale))
+                x[11] = min(100, x[11] * scale)
+                x[12] *= scale
+                x[13] *= scale
+                roundWhole(&x)
+                return x
             }
-            x[9] = max(-100, min(100, x[9] * scale))
-            x[11] = min(100, x[11] * scale)
-            x[12] *= scale
-            x[13] *= scale
-            roundWhole(&x)
+            x = scaled(x, by: scale)
         }
 
         var preset = ColorGradingPreset()
@@ -298,7 +306,7 @@ struct GradingProblem {
     /// Greys at the middle of the shadows and of the highlights, with the cast the style wants them to get.
     let probes: [(linear: SIMD3<Float>, lab: SIMD3<Float>, target: SIMD2<Float>, lift: Float)]
     /// Colors without a hue (greys): they have no target, but a tint must not turn them into a cast.
-    let neutrals: [(linear: SIMD3<Float>, lab: SIMD3<Float>, weight: Double)]
+    let neutrals: [(linear: SIMD3<Float>, lab: SIMD3<Float>, weight: Double, hold: Double)]
     let totalWeight: Double
     let cap: Double
 
@@ -351,10 +359,11 @@ struct GradingProblem {
         }
         self.probes = probes
         var items: [Item] = []
-        var neutrals: [(linear: SIMD3<Float>, lab: SIMD3<Float>, weight: Double)] = []
+        var neutrals: [(linear: SIMD3<Float>, lab: SIMD3<Float>, weight: Double, hold: Double)] = []
         for input in inputs where input.color.chroma < DxOMapping.neutralChroma && input.share > 0 {
             let linear = input.color.linear
-            neutrals.append((linear, ColorMath.linearToOKLab(linear), input.share))
+            neutrals.append((linear, ColorMath.linearToOKLab(linear), input.share,
+                             input.isProtected ? Self.holdFactor * max(input.share, 0.03) : 0))
         }
         self.neutrals = neutrals
         for input in inputs where hueItems && input.color.chroma >= DxOMapping.neutralChroma {
@@ -419,6 +428,10 @@ struct GradingProblem {
             let lab = ColorMath.linearToOKLab(plan.applyLinear(linear: neutral.linear, lab: neutral.lab))
             let cast = Double((lab.y * lab.y + lab.z * lab.z).squareRoot()) / 0.03
             total += neutral.weight * 0.5 * cast * cast
+            if neutral.hold > 0 {
+                let moved = Double(simd_length(lab - neutral.lab)) / 0.03
+                total += neutral.hold * moved * moved
+            }
         }
         // Emphasizing: each faint color should end up with the stronger tint, and keep its lightness.
         for color in faint {
@@ -440,6 +453,47 @@ struct GradingProblem {
         regularization += 2 * pow(x[9] / Self.maximumBalance, 2) + pow(x[11] / max(cap, 1), 2)
         regularization += 0.5 * (pow(x[12] / Self.maximumTone(cap), 2) + pow(x[13] / Self.maximumTone(cap), 2))
         return total + 0.02 * (totalWeight + faintWeight) * regularization
+    }
+
+    /// Per protected color: how far it moves (OKLab) and how far its hue turns (degrees) under the grading `x`.
+    func heldMoves(_ x: [Double]) -> [(moved: Float, hue: Double)] {
+        let plan = GradePreview.Plan(settings(x))
+        var moves = items.filter { $0.hold > 0 }.map { item in
+            let after = hueError(item, plan: plan)
+            return (moved: after.moved, hue: after.error)
+        }
+        // A protected grey has no hue to turn; it only may not move.
+        for neutral in neutrals where neutral.hold > 0 {
+            moves.append((simd_length(ColorMath.linearToOKLab(plan.applyLinear(linear: neutral.linear, lab: neutral.lab)) - neutral.lab), 0))
+        }
+        return moves
+    }
+
+    /// The largest scale up to `limit` at which no protected color moves or turns noticeably more than at scale 1
+    /// (a faint color's hue turns a lot for a tiny move, so both are checked).
+    func largestScale(of x: [Double], upTo limit: Double) -> Double {
+        let base = heldMoves(x)
+        guard !base.isEmpty else { return limit }
+        func scaled(_ scale: Double) -> [Double] {
+            var y = x
+            for r in 0..<3 { y[3 * r + 1] = min(100, y[3 * r + 1] * scale); y[3 * r + 2] = max(-100, min(100, y[3 * r + 2] * scale)) }
+            y[9] = max(-100, min(100, y[9] * scale)); y[11] = min(100, y[11] * scale)
+            y[12] *= scale; y[13] *= scale
+            return y
+        }
+        func holds(_ scale: Double) -> Bool {
+            for (now, was) in zip(heldMoves(scaled(scale)), base) where now.moved > max(was.moved, 0.004) || now.hue > max(was.hue, 4) {
+                return false
+            }
+            return true
+        }
+        if holds(limit) { return limit }
+        var low = 1.0, high = limit
+        for _ in 0..<12 {
+            let mid = (low + high) / 2
+            if holds(mid) { low = mid } else { high = mid }
+        }
+        return low
     }
 
     /// Weighted mean hue distance to the targets, before any grading and with the grading `x`.
