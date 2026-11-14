@@ -200,9 +200,15 @@ extension AnalysisModel {
         }
     }
 
+    /// Opens the "Export Graded Photo As…" dialog to choose the format and its settings, then the save panel.
+    func requestGradedPhotoExport() {
+        guard image != nil else { return }
+        showGradedPhotoExportSheet = true
+    }
+
     /// Applies the grading as the preview shows it (style, amounts, hand-set targets, protected colors) to the photo at its
     /// full resolution and saves it in the photo's color space, with its metadata.
-    func presentGradedPhotoPanel(_ format: GradedPhotoExport.Format) {
+    func presentGradedPhotoPanel(_ format: GradedPhotoExport.Format, options: GradedPhotoExport.Options) {
         guard let image else { return }
         guard var settings = prediction()?.settings else { errorMessage = ReportError.noGrading.localizedDescription; return }
         settings.amount = previewAmount
@@ -210,7 +216,8 @@ extension AnalysisModel {
         panel.allowedContentTypes = [format.type]
         panel.nameFieldStringValue = image.url.deletingPathExtension().lastPathComponent + " – graded." + format.fileExtension
         panel.directoryURL = image.url.deletingLastPathComponent()
-        panel.message = (format == .tiff ? "Save the graded photo as a 16-bit TIFF" : "Save the graded photo as a JPEG")
+        panel.message = "Save the graded photo as \(format.article) \(format.isLossy ? "" : "16-bit ")\(format.displayName)"
+            + (format.isLossy ? ", quality \(Int((options.quality * 100).rounded()))" : "")
             + ", in the color space of the original and with its metadata."
             + (previewAmount == 1 ? "" : " The preview amount ×\(previewAmount.formatted()) is applied.")
         guard panel.runModal() == .OK, let url = panel.url else { return }
@@ -219,7 +226,7 @@ extension AnalysisModel {
         Task {
             do {
                 try await Task.detached(priority: .userInitiated) {
-                    try GradedPhotoExport.write(photo: source, settings: graded, format: format, to: url)
+                    try GradedPhotoExport.write(photo: source, settings: graded, format: format, options: options, to: url)
                 }.value
                 showNotice("Exported \(url.lastPathComponent)")
             } catch {

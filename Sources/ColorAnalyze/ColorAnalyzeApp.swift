@@ -53,8 +53,8 @@ struct ColorAnalyzeApp: App {
                 Button("Export Color Palette as Swatches (.ase)…") { delegate.model.presentExportPanel(.swatches) }
                 Button("Export Color Palette as PNG…") { delegate.model.presentExportPanel(.palettePNG) }
                 Button("Export DxO Color Grading Preset…") { delegate.model.presentExportPanel(.dxoPreset) }
-                Button("Export Graded Photo as TIFF…") { delegate.model.presentGradedPhotoPanel(.tiff) }
-                Button("Export Graded Photo as JPEG…") { delegate.model.presentGradedPhotoPanel(.jpeg) }
+                Button("Export Graded Photo As…") { delegate.model.requestGradedPhotoExport() }
+                    .disabled(delegate.model.image == nil)
             }
             CommandGroup(after: .toolbar) {
                 Divider()
@@ -62,7 +62,9 @@ struct ColorAnalyzeApp: App {
                     .keyboardShortcut("=", modifiers: .command)
                 Button("Zoom Out") { delegate.model.zoomOut() }
                     .keyboardShortcut("-", modifiers: .command)
-                Button(delegate.model.previewFocus ? "Show Color Panels" : "Focus Preview") { delegate.model.previewFocus.toggle() }
+                Button(delegate.model.workspaceLayout == .largeWheel ? "Standard Layout" : "Large Color Wheel") { delegate.model.toggleLayout(.largeWheel) }
+                    .keyboardShortcut("w", modifiers: [])
+                Button(delegate.model.previewFocus ? "Show Color Panels" : "Focus Preview") { delegate.model.toggleLayout(.previewFocus) }
                     .keyboardShortcut("p", modifiers: [.command, .option])
                 Button("Fit Photo") { delegate.model.fitPhoto() }
                     .keyboardShortcut("0", modifiers: .command)

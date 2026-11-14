@@ -200,8 +200,14 @@ final class AnalysisModel {
     var variantPreviews: [GradeVariant.ID: VariantPreview] = [:]
 
     /// Shows the variants side by side, instead of the photo with its markers.
-    /// Preview-focus mode: the color list and the wheel are hidden so the photo takes the whole window.
-    var previewFocus = false
+    /// How the window is divided between the photo, the color list and the wheel. Remembered.
+    var workspaceLayout = (AnalysisModel.remembered("workspaceLayout") as String?).flatMap(WorkspaceLayout.init(rawValue:)) ?? .standard {
+        didSet { if workspaceLayout != oldValue { remember(workspaceLayout.rawValue, as: "workspaceLayout") } }
+    }
+    var previewFocus: Bool { workspaceLayout == .previewFocus }
+    /// Goes to `layout`, or back to the standard layout when already there.
+    func toggleLayout(_ layout: WorkspaceLayout) { workspaceLayout = workspaceLayout == layout ? .standard : layout }
+
     var showVariantGrid = false {
         didSet { if showVariantGrid && variants.isEmpty { showVariantGrid = false } }
     }
@@ -498,6 +504,26 @@ final class AnalysisModel {
 
     /// The explanation of the marks on the wheel is open (view state; SwiftUI's @State cannot be used here, see the README).
     var showWheelLegend = false
+
+    /// The "Export Graded Photo As…" dialog is open (view state; see `showWheelLegend`).
+    var showGradedPhotoExportSheet = false
+    /// The format and its settings, as last chosen in the "Export Graded Photo As…" dialog. Remembered between launches.
+    var gradedExportFormat = (AnalysisModel.remembered("gradedExportFormat") as String?).flatMap(GradedPhotoExport.Format.init(rawValue:)) ?? .jpeg {
+        didSet { if gradedExportFormat != oldValue { remember(gradedExportFormat.rawValue, as: "gradedExportFormat") } }
+    }
+    var gradedExportQuality = AnalysisModel.remembered("gradedExportQuality") ?? 0.95 {
+        didSet { if gradedExportQuality != oldValue { remember(gradedExportQuality, as: "gradedExportQuality") } }
+    }
+    var gradedExportJPEGProgressive = AnalysisModel.remembered("gradedExportJPEGProgressive") ?? false {
+        didSet { if gradedExportJPEGProgressive != oldValue { remember(gradedExportJPEGProgressive, as: "gradedExportJPEGProgressive") } }
+    }
+    var gradedExportTIFFCompression = (AnalysisModel.remembered("gradedExportTIFFCompression") as Int?)
+        .flatMap(GradedPhotoExport.TIFFCompression.init(rawValue:)) ?? .lzw {
+        didSet { if gradedExportTIFFCompression != oldValue { remember(gradedExportTIFFCompression.rawValue, as: "gradedExportTIFFCompression") } }
+    }
+    var gradedExportOptions: GradedPhotoExport.Options {
+        .init(quality: gradedExportQuality, jpegProgressive: gradedExportJPEGProgressive, tiffCompression: gradedExportTIFFCompression)
+    }
 
     var showRegions = AnalysisModel.remembered("showRegions") ?? true {
         didSet { if showRegions != oldValue { remember(showRegions, as: "showRegions"); refreshRegion() } }

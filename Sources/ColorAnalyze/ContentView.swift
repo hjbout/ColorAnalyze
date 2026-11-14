@@ -1,6 +1,35 @@
 import ColorCore
 import SwiftUI
 
+/// How the window is divided between the photo, the color list and the wheel.
+enum WorkspaceLayout: String, CaseIterable, Identifiable {
+    case standard, largeWheel, previewFocus
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .standard: "Standard"
+        case .largeWheel: "Large Wheel"
+        case .previewFocus: "Focus Preview"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .standard: "rectangle.split.3x1"
+        case .largeWheel: "rectangle.righthalf.inset.filled"
+        case .previewFocus: "rectangle.inset.filled"
+        }
+    }
+
+    /// The width of the wheel's pane in the Large Wheel layout: the square that fits above the sliders, as long as the photo
+    /// keeps a useful width.
+    static func largeWheelWidth(in window: CGSize) -> CGFloat {
+        let photoWidth: CGFloat = 480, underWheel: CGFloat = 104   // the margins, the Saturation row and the Amount bar
+        return max(360, min(window.height - underWheel, window.width - photoWidth))
+    }
+}
+
 struct ContentView: View {
     @Environment(AnalysisModel.self) private var model
     @Environment(SeriesModel.self) private var series
@@ -11,35 +40,44 @@ struct ContentView: View {
     var body: some View {
         @Bindable var model = model
         // Fixed-width side panels: a plain HStack, so the dividers do not show a resize cursor.
-        HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                if model.showVariantGrid {
-                    VariantGrid()
-                } else {
-                    PhotoMarkerView()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        GeometryReader { window in
+            HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    if model.showVariantGrid {
+                        VariantGrid()
+                    } else {
+                        PhotoMarkerView()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    if model.image != nil && model.colorGrading != nil {
+                        Divider()
+                        VariantStrip()
+                    }
                 }
-                if model.image != nil && model.colorGrading != nil {
+                .frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
+                // The wheel and the list keep the width they have at the smallest window; a bigger window gives the photo more room.
+                // In the Large Wheel layout the wheel takes what the height of the window allows.
+                if model.workspaceLayout != .previewFocus {
+                    if model.workspaceLayout == .standard {
+                        Divider()
+                        ColorListView()
+                            .frame(width: 360)
+                            .frame(maxHeight: .infinity)
+                    }
                     Divider()
-                    VariantStrip()
+                    ColorWheelView()
+                        .frame(width: model.workspaceLayout == .largeWheel ? WorkspaceLayout.largeWheelWidth(in: window.size) : 360)
+                        .frame(maxHeight: .infinity)
                 }
-            }
-            .frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
-            // The wheel and the list keep the width they have at the smallest window; a bigger window gives the photo more room.
-            if !model.previewFocus {
-                Divider()
-                ColorListView()
-                    .frame(width: 360)
-                    .frame(maxHeight: .infinity)
-                Divider()
-                ColorWheelView()
-                    .frame(width: 360)
-                    .frame(maxHeight: .infinity)
             }
         }
         .frame(minWidth: model.previewFocus ? 480 : 1100, minHeight: 640)
         .onChange(of: series.windowRequest) { openWindow(id: "series") }
-        .onAppear { model.undoManager = undoManager }
+        .onAppear {
+            model.undoManager = undoManager
+            MouseDownMonitor.shared.start(model)
+            DigitKeyMonitor.shared.start(model)
+        }
         .onChange(of: model.colorGrading != nil, initial: true) { _, hasGrading in model.hasGrading = hasGrading }
         .onChange(of: undoManager) { model.undoManager = undoManager }
         .navigationTitle(model.image.map { $0.url.lastPathComponent + (model.isDirty ? " — Edited" : "") } ?? "ColorAnalyze")
@@ -55,6 +93,7 @@ struct ContentView: View {
             model.open(url)
             return true
         }
+        .sheet(isPresented: $model.showGradedPhotoExportSheet) { GradedPhotoExportSheet() }
         .alert("Cannot Open Photo", isPresented: Binding(
             get: { model.errorMessage != nil },
             set: { if !$0 { model.errorMessage = nil } }
@@ -158,12 +197,15 @@ struct ContentView: View {
 
             // View: what the photo shows.
             ToolbarItemGroup {
-                Button {
-                    model.previewFocus.toggle()
-                } label: {
-                    Label("Focus Preview", systemImage: model.previewFocus ? "rectangle.split.3x1" : "rectangle.leftthird.inset.filled")
+                Picker("Layout", selection: $model.workspaceLayout) {
+                    ForEach(WorkspaceLayout.allCases) { layout in
+                        Image(systemName: layout.symbol)
+                            .accessibilityLabel(layout.title)
+                            .tag(layout)
+                    }
                 }
-                .help("Hide the color list and wheel so the photo fills the window (⌥⌘P)")
+                .pickerStyle(.segmented)
+                .help("Standard: photo, color list and wheel. Large Wheel: a bigger wheel next to the photo, with Saturation and Amount (W). Focus Preview: the photo fills the window (⌥⌘P).")
 
                 ZoomMenu()
 

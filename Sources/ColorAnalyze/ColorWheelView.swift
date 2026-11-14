@@ -52,6 +52,16 @@ enum WheelGeometry {
         }
     }
 
+    /// For the Large Wheel layout, where the shared bitmap goes soft on a Retina display. Made the first time a wheel is shown that large.
+    @MainActor private static var sharpWheels: [HueSpace: CGImage] = [:]
+
+    @MainActor static func sharpWheelImage(for space: HueSpace) -> CGImage {
+        if let image = sharpWheels[space] { return image }
+        let image = renderWheel(size: 1440, space: space)
+        sharpWheels[space] = image
+        return image
+    }
+
     /// Position of a color's sRGB hue on the wheel of `space`.
     static func point(rgbHue: Double, space: HueSpace, saturation: Double, center: CGPoint, radius: CGFloat) -> CGPoint {
         // Colors outside the sRGB gamut have a saturation above 1: they sit just beyond the rim.
@@ -189,6 +199,7 @@ struct ColorWheelView: View {
         let canEditTargets = model.canEditTargets
         let aimHues = model.markers.map { canEditTargets ? model.aimHue(for: $0) : nil }
         let showAims = canEditTargets && !original && (!model.hasAfterColors || markerMode != .colors)
+        let isLarge = model.workspaceLayout == .largeWheel
         VStack(spacing: 16) {
             GeometryReader { geo in
                 // Leave room for the rotation handle, which sits 7% outside the rim at any angle.
@@ -199,7 +210,7 @@ struct ColorWheelView: View {
                                      space: model.hueSpace, pureHue: model.pureHue, radius: radius,
                                      showColors: showColors, showTargets: showTargets)
                 ZStack {
-                    Image(decorative: WheelGeometry.wheelImage(for: model.hueSpace), scale: 1)
+                    Image(decorative: isLarge ? WheelGeometry.sharpWheelImage(for: model.hueSpace) : WheelGeometry.wheelImage(for: model.hueSpace), scale: 1)
                         .resizable()
                         .frame(width: side, height: side)
                         .shadow(color: .black.opacity(0.25), radius: 6)
@@ -350,34 +361,41 @@ struct ColorWheelView: View {
             targetSaturationRow
                 .padding(.horizontal, 20)
 
-            LightnessStrip(markers: model.markers, selectedID: model.selectedMarkerID, afterColors: afterColors)
-                .padding(.horizontal, 20)
+            if !isLarge {
+                LightnessStrip(markers: model.markers, selectedID: model.selectedMarkerID, afterColors: afterColors)
+                    .padding(.horizontal, 20)
 
-            Picker("Panel", selection: $tab) {
-                ForEach(PaneTab.allCases) { Text(tabTitle($0)).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding(.horizontal, 20)
-            .help("Harmony: choose the harmony. Grading: steer the suggestion. PhotoLab: everything to set in PhotoLab (⌥⌘1, ⌥⌘2, ⌥⌘3).")
-
-            ScrollView {
-                Group {
-                    switch tab {
-                    case .harmony: harmonyTab(fit: fit)
-                    case .grading: gradingTab
-                    case .photoLab: photoLabTab
-                    }
+                Picker("Panel", selection: $tab) {
+                    ForEach(PaneTab.allCases) { Text(tabTitle($0)).tag($0) }
                 }
+                .pickerStyle(.segmented)
+                .labelsHidden()
                 .padding(.horizontal, 20)
-                .padding(.bottom, 12)
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if tab == .grading { amountBar }
+                .help("Harmony: choose the harmony. Grading: steer the suggestion. PhotoLab: everything to set in PhotoLab (⌥⌘1, ⌥⌘2, ⌥⌘3).")
+
+                ScrollView {
+                    Group {
+                        switch tab {
+                        case .harmony: harmonyTab(fit: fit)
+                        case .grading: gradingTab
+                        case .photoLab: photoLabTab
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 12)
+                }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if tab == .grading { amountBar }
+                }
             }
         }
         .padding(.top, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if isLarge { amountBar.disabled(!model.hasGrading) }
+        }
+        // Here, and not in the Grading tab: the steering changes the preview, also while that tab is not on screen.
+        .task(id: model.steeringRequestKey) { if await model.settled() { await model.refreshSteering() } }
         // The subject map is detected for the separation check whether or not the colors are weighted.
         .task(id: model.image?.url) { await model.prepareSubject() }
         .task(id: model.separationRequestKey) { if await model.settled() { await model.refreshSeparation() } }
@@ -1152,7 +1170,6 @@ struct ColorWheelView: View {
         }
         .font(.caption)
         .fixedSize(horizontal: false, vertical: true)
-        .task(id: model.steeringRequestKey) { if await model.settled() { await model.refreshSteering() } }
     }
 
     /// How well the subject stands apart from the background, and what the grading does to it.

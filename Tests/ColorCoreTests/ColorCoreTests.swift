@@ -2601,6 +2601,39 @@ import Testing
         #expect(!colors.isEmpty)
     }
 
+    /// 100×100 bands of grey with a 14×14 patch of two muted tans, and near-black pixels outside the gamut scattered over it.
+    static func mutedScene() -> PixelBuffer {
+        let tans = [SRGBColor(r: 0.72, g: 0.54, b: 0.40), SRGBColor(r: 0.66, g: 0.53, b: 0.36)]
+        var linear: [SIMD3<Float>] = []
+        for y in 0..<100 {
+            for x in 0..<100 {
+                let grey = 0.15 + 0.09 * Double(y / 13)
+                if (20..<34).contains(x), (20..<34).contains(y) {
+                    linear.append(tans[(x + y) % 2].linear)
+                } else if (x * 7 + y * 13) % 97 == 0 {
+                    linear.append(SIMD3(0.004, -0.001, -0.002))
+                } else {
+                    linear.append(SRGBColor(r: grey, g: grey, b: grey).linear)
+                }
+            }
+        }
+        return PixelBuffer(width: 100, height: 100, linear: linear)
+    }
+
+    @Test func aMutedPatchIsFoundWhateverTheNumberOfAccentsAskedFor() throws {
+        let scene = Self.mutedScene()
+        let results = (1...3).map { DominantColorAnalyzer.analyze(scene, count: 6, accents: $0) }
+        for colors in results {
+            #expect(colors.count == 6)
+            let accents = colors.filter(\.isAccent)
+            #expect(accents.count == 1)
+            let accent = try #require(accents.first)
+            #expect((0.18...0.36).contains(accent.location.x) && (0.18...0.36).contains(accent.location.y))
+        }
+        #expect(results[0].map(\.centroid) == results[1].map(\.centroid))
+        #expect(results[0].map(\.centroid) == results[2].map(\.centroid))
+    }
+
     @Test func noAccentsLeavesTheAnalysisAsItWas() {
         let plain = DominantColorAnalyzer.analyze(Self.scene(speck: false), count: 3)
         let withZero = DominantColorAnalyzer.analyze(Self.scene(speck: false), count: 3, accents: 0)

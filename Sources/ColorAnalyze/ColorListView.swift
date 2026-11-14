@@ -3,7 +3,7 @@ import ColorCore
 import SwiftUI
 
 /// Remembers which color was selected when the mouse went down, before the list applies the click.
-@MainActor private final class MouseDownMonitor {
+@MainActor final class MouseDownMonitor {
     static let shared = MouseDownMonitor()
     private var monitor: Any?
 
@@ -18,7 +18,7 @@ import SwiftUI
 
 /// Keys 1–9 toggle the color with that number. A monitor takes them before the list's type-to-select does, which
 /// jumped to a row by its typed number only some of the time.
-@MainActor private final class DigitKeyMonitor {
+@MainActor final class DigitKeyMonitor {
     static let shared = DigitKeyMonitor()
     private var monitor: Any?
 
@@ -100,10 +100,6 @@ struct ColorListView: View {
             }
         }
         .listStyle(.inset)
-        .onAppear {
-            MouseDownMonitor.shared.start(model)
-            DigitKeyMonitor.shared.start(model)
-        }
     }
 }
 
