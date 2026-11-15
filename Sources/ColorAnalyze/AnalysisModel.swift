@@ -232,6 +232,8 @@ final class AnalysisModel {
     var hoveredReferenceIndex: Int?
 
     /// Shows the photo with the suggested Color Grading tints and HSL hue turns applied (right of the divider).
+    /// Whether the two-photo layout currently puts the preview beside the original (set by the photo view, for the layout button).
+    var previewBeside = false
     var showPreview = AnalysisModel.remembered("showPreview") ?? false {
         didSet {
             if showPreview != oldValue { remember(showPreview, as: "showPreview"); refreshPreview() }

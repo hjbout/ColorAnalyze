@@ -15,15 +15,21 @@ struct PhotoMarkerView: View {
                 // With the preview below the original, each of the two photos gets half of the pane and the same view of the photo.
                 let stacked = model.isStackedPreview
                 let gap: CGFloat = 8
-                let pane = stacked ? CGSize(width: geo.size.width, height: max(1, (geo.size.height - gap) / 2)) : geo.size
                 let imageSize = CGSize(width: image.display.width, height: image.display.height)
+                // Two photos: beside each other when that makes them larger (a portrait photo), else below.
+                let belowPane = CGSize(width: geo.size.width, height: max(1, (geo.size.height - gap) / 2))
+                let besidePane = CGSize(width: max(1, (geo.size.width - gap) / 2), height: geo.size.height)
+                let beside = stacked && fittedRect(imageSize, in: besidePane).width * fittedRect(imageSize, in: besidePane).height
+                    > fittedRect(imageSize, in: belowPane).width * fittedRect(imageSize, in: belowPane).height
+                let pane = stacked ? (beside ? besidePane : belowPane) : geo.size
+                let twoPhotos = beside ? AnyLayout(HStackLayout(spacing: gap)) : AnyLayout(VStackLayout(spacing: gap))
                 let fit = fittedRect(imageSize, in: pane)
                 let viewport = model.viewport.clamped(photoFit: fit.size, pane: pane)
                 let rect = viewport.photoRect(photoFit: fit.size, pane: pane)
                 let visible = rect.intersection(CGRect(origin: .zero, size: pane))
                 let zoomed = viewport.isZoomed
                 let previewActive = model.showPreview && model.previewImage != nil && model.afterImage == nil
-                VStack(spacing: gap) {
+                twoPhotos {
                 ZStack(alignment: .topLeading) {
                     photo(image: image, size: rect.size, pixelScale: rect.width / imageSize.width,
                           fit: fit.size, pane: pane)
@@ -73,10 +79,10 @@ struct PhotoMarkerView: View {
                 .background(PaneEventCatcher(
                     // The lower photo shows the same view as the upper one: a pointer there counts as at the same place above.
                     onScroll: { scroll, location in
-                        handleScroll(scroll, at: upperLocation(location, pane: pane, gap: gap, stacked: stacked), fit: fit.size, pane: pane)
+                        handleScroll(scroll, at: upperLocation(location, pane: pane, gap: gap, stacked: stacked, beside: beside), fit: fit.size, pane: pane)
                     },
                     onMagnify: { magnification, location in
-                        handleMagnify(magnification, at: upperLocation(location, pane: pane, gap: gap, stacked: stacked), fit: fit.size, pane: pane)
+                        handleMagnify(magnification, at: upperLocation(location, pane: pane, gap: gap, stacked: stacked, beside: beside), fit: fit.size, pane: pane)
                     },
                     onArrow: { dx, dy in
                         let moved = model.nudgeSelectedMarker(dx: dx, dy: dy)
@@ -92,6 +98,7 @@ struct PhotoMarkerView: View {
                     HoldOriginalMonitor.shared.start(model)
                     keepViewportValid(image: image, fit: fit.size, pane: pane)
                 }
+                .onChange(of: beside, initial: true) { model.previewBeside = beside }
                 .onChange(of: pane) { keepViewportValid(image: image, fit: fit.size, pane: pane) }
                 .onChange(of: model.viewport) { keepViewportValid(image: image, fit: fit.size, pane: pane) }
                 .onChange(of: model.previewSettings) { model.refreshPreview() }
@@ -184,16 +191,15 @@ struct PhotoMarkerView: View {
                 Button {
                     model.previewLayout = layout
                 } label: {
-                    Image(systemName: layout.symbol)
-                        .font(.system(size: 12, weight: .semibold))
+                    LayoutIcon(layout: layout, beside: model.previewBeside)
                         .frame(width: 30, height: 22)
                         .foregroundStyle(selected ? Color.white : Color.primary)
                         .background(selected ? Color.accentColor : Color.clear, in: Capsule())
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .help(layout.helpText)
-                .accessibilityLabel(layout.helpText)
+                .help(layout.helpText(beside: model.previewBeside))
+                .accessibilityLabel(layout.helpText(beside: model.previewBeside))
             }
         }
         .padding(3)
@@ -227,8 +233,13 @@ struct PhotoMarkerView: View {
     }
 
     /// A pointer in the lower photo, as a place in the upper one.
-    private func upperLocation(_ location: CGPoint, pane: CGSize, gap: CGFloat, stacked: Bool) -> CGPoint {
-        guard stacked, location.y > pane.height + gap / 2 else { return location }
+    private func upperLocation(_ location: CGPoint, pane: CGSize, gap: CGFloat, stacked: Bool, beside: Bool) -> CGPoint {
+        guard stacked else { return location }
+        if beside {
+            guard location.x > pane.width + gap / 2 else { return location }
+            return CGPoint(x: location.x - pane.width - gap, y: location.y)
+        }
+        guard location.y > pane.height + gap / 2 else { return location }
         return CGPoint(x: location.x, y: location.y - pane.height - gap)
     }
 
@@ -508,19 +519,47 @@ private struct RightPart: Shape {
 }
 
 extension AnalysisModel.PreviewLayout {
-    var symbol: String {
-        switch self {
-        case .split: "rectangle.split.2x1"
-        case .stacked: "rectangle.split.1x2"
-        case .full: "rectangle"
-        }
-    }
-
-    var helpText: String {
+    func helpText(beside: Bool) -> String {
         switch self {
         case .split: "Preview right of a divider you can drag"
-        case .stacked: "Preview in a second photo below the original"
+        case .stacked: beside ? "Preview in a second photo beside the original" : "Preview in a second photo below the original"
         case .full: "Preview in the whole pane; hold D to see the original"
+        }
+    }
+}
+
+/// The icons of the three preview layouts, drawn so the middle one turns with the arrangement it has at that moment.
+private struct LayoutIcon: View {
+    let layout: AnalysisModel.PreviewLayout
+    let beside: Bool
+
+    var body: some View {
+        Canvas { context, size in
+            let w: CGFloat = 16, h: CGFloat = 11
+            let box = CGRect(x: (size.width - w) / 2, y: (size.height - h) / 2, width: w, height: h)
+            let ink = GraphicsContext.Shading.foreground
+            let line: CGFloat = 1.4
+            func outline(_ r: CGRect) { context.stroke(Path(roundedRect: r, cornerRadius: 1.5), with: ink, lineWidth: line) }
+            switch layout {
+            case .split:
+                outline(box)
+                context.fill(Path(CGRect(x: box.midX + 1, y: box.minY + 1.5, width: box.width / 2 - 2.5, height: box.height - 3)), with: ink)
+                context.fill(Path(CGRect(x: box.midX - 0.75, y: box.minY - 1.5, width: 1.5, height: box.height + 3)), with: ink)
+                context.fill(Path(ellipseIn: CGRect(x: box.midX - 2, y: box.midY - 2, width: 4, height: 4)), with: ink)
+            case .stacked:
+                let gap: CGFloat = 2
+                if beside {
+                    let half = (w - gap) / 2
+                    outline(CGRect(x: box.minX, y: box.minY, width: half, height: h))
+                    context.fill(Path(roundedRect: CGRect(x: box.minX + half + gap, y: box.minY, width: half, height: h), cornerRadius: 1.5), with: ink)
+                } else {
+                    let half = (h - gap) / 2
+                    outline(CGRect(x: box.minX, y: box.minY, width: w, height: half))
+                    context.fill(Path(roundedRect: CGRect(x: box.minX, y: box.minY + half + gap, width: w, height: half), cornerRadius: 1.5), with: ink)
+                }
+            case .full:
+                context.fill(Path(roundedRect: box, cornerRadius: 1.5), with: ink)
+            }
         }
     }
 }

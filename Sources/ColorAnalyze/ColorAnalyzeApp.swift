@@ -143,7 +143,7 @@ struct ColorAnalyzeApp: App {
                     .keyboardShortcut("4", modifiers: .option)
                 Picker("Preview Layout", selection: Bindable(delegate.model).previewLayout) {
                     Text("Divider").tag(AnalysisModel.PreviewLayout.split)
-                    Text("Below the Original").tag(AnalysisModel.PreviewLayout.stacked)
+                    Text("Two Photos (beside or below the Original)").tag(AnalysisModel.PreviewLayout.stacked)
                     Text("Full Pane (hold D for the Original)").tag(AnalysisModel.PreviewLayout.full)
                 }
                 Divider()
