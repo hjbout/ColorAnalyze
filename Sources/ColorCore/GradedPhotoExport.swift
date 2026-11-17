@@ -193,7 +193,17 @@ public enum GradedPhotoExport {
         else { throw ExportError.writeFailed(destination) }
         var properties = metadata(from: photo.properties, format: format, options: options)
         if format.isLossy { properties[kCGImageDestinationLossyCompressionQuality] = options.quality }
-        CGImageDestinationAddImage(target, graded, properties as CFDictionary)
+        // A 16-bit source makes ImageIO write 10-bit HEIC/AVIF, which many apps (PhotoLab among them) cannot read;
+        // the lossy formats get the plain 8-bit RGB that Apple's own exports use.
+        var output = graded
+        if format == .heic || format == .avif, let space = graded.colorSpace,
+           let context = CGContext(data: nil, width: graded.width, height: graded.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                   space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) {
+            context.interpolationQuality = .none
+            context.draw(graded, in: CGRect(x: 0, y: 0, width: graded.width, height: graded.height))
+            if let eight = context.makeImage() { output = eight }
+        }
+        CGImageDestinationAddImage(target, output, properties as CFDictionary)
         guard CGImageDestinationFinalize(target) else { throw ExportError.writeFailed(destination) }
     }
 }
