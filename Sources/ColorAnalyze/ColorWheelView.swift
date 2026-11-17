@@ -175,6 +175,8 @@ struct ColorWheelView: View {
     @Environment(AnalysisModel.self) private var model
     @AppStorage(WheelMarkerMode.storageKey) private var markerMode: WheelMarkerMode = .both
     @AppStorage(PaneTab.storageKey) private var tab: PaneTab = .harmony
+    /// Off hides the target grips (and their gaps to the predictions), for a clean view of the markers.
+    @AppStorage("showTargetHandles") private var showHandles = true
 
     /// The tab's name, with a warning sign when it holds a warning that is easy to miss.
     private func tabTitle(_ tab: PaneTab) -> String {
@@ -198,7 +200,7 @@ struct ColorWheelView: View {
         let afterColors = model.markers.map { model.afterColor(for: $0) }
         let canEditTargets = model.canEditTargets
         let aimHues = model.markers.map { canEditTargets ? model.aimHue(for: $0) : nil }
-        let showAims = canEditTargets && !original && (!model.hasAfterColors || markerMode != .colors)
+        let showAims = showHandles && canEditTargets && !original && (!model.hasAfterColors || markerMode != .colors)
         let isLarge = model.workspaceLayout == .largeWheel
         VStack(spacing: 16) {
             GeometryReader { geo in
@@ -326,6 +328,14 @@ struct ColorWheelView: View {
             }
             .aspectRatio(1, contentMode: .fit)
             .overlay(alignment: .topLeading) { projectionPicker }
+            .overlay(alignment: .bottomLeading) {
+                Toggle("Grips", isOn: $showHandles)
+                    .toggleStyle(.checkbox)
+                    .font(.caption)
+                    .disabled(!canEditTargets)
+                    .padding(.leading, 20)
+                    .help("Show the grips of the targets, to drag them to another hue. Off gives a clean view of the markers on the wheel.")
+            }
             .overlay(alignment: .bottomTrailing) {
                 WheelLegendButton().padding(.trailing, 20)
             }
