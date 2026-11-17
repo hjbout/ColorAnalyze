@@ -244,7 +244,7 @@ extension AnalysisModel {
             return
         }
         let mask = RegionMask(colorAt: index, of: markers.map(\.color.oklab), in: image.analysis)
-        regionOverlay = mask.overlayImage()
+        regionOverlay = shownMaskAdvice?.overlayImage() ?? mask.overlayImage()
         regionCoverage = mask.coverage
         regionWeightedShare = isWeighted ? markers[index].share : nil
     }

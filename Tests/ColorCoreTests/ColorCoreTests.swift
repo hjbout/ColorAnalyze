@@ -3127,3 +3127,67 @@ import Testing
         #expect(results.withLock { $0.allSatisfy { $0 == expected } })
     }
 }
+
+@Suite struct LocalMaskAdviceTests {
+    /// A `width`×`height` field of weights set by `rule(x, y)`.
+    private func field(_ width: Int, _ height: Int, _ rule: (Int, Int) -> Float) -> [Float] {
+        (0..<(width * height)).map { rule($0 % width, $0 / width) }
+    }
+
+    @Test func noConflictCoversTheWholePhoto() throws {
+        let target = field(40, 30) { x, _ in x < 10 ? 1 : 0 }
+        let advice = try #require(LocalMaskAdvice.advise(width: 40, height: 30, target: target,
+                                                         conflict: [Float](repeating: 0, count: 1200)))
+        #expect(advice.kind == .wholePhoto)
+    }
+
+    @Test func colorAboveConflictBelowIsAGradientFromTheTop() throws {
+        let target = field(60, 40) { _, y in y < 12 ? 1 : 0 }
+        let conflict = field(60, 40) { _, y in y > 28 ? 1 : 0 }
+        let advice = try #require(LocalMaskAdvice.advise(width: 60, height: 40, target: target, conflict: conflict))
+        guard case let .gradient(start, end) = advice.kind else {
+            Issue.record("expected a gradient, got \(advice.kind)")
+            return
+        }
+        #expect(abs(start.x - end.x) < 0.01 && end.y > start.y)
+        #expect(start.y >= 0.25 && end.y <= 0.75)
+        #expect(advice.coverage >= LocalMaskAdvice.wantedCoverage && advice.leak <= LocalMaskAdvice.allowedLeak)
+        #expect(!advice.needsBrush)
+    }
+
+    @Test func conflictInTheSubjectMeansTheBackground() throws {
+        // Subject in a ring-free middle block; the color sits around it on both sides, the conflict inside it.
+        let inSubject: (Int, Int) -> Bool = { x, y in (20..<40).contains(x) && (10..<30).contains(y) }
+        let target = field(60, 40) { x, y in inSubject(x, y) ? 0 : ((x + y) % 3 == 0 ? 1 : 0) }
+        let conflict = field(60, 40) { x, y in inSubject(x, y) ? 1 : 0 }
+        let foreground = field(60, 40) { x, y in inSubject(x, y) ? 1 : 0 }
+        let advice = try #require(LocalMaskAdvice.advise(width: 60, height: 40, target: target, conflict: conflict,
+                                                         foreground: foreground))
+        #expect(advice.kind == .background)
+    }
+
+    @Test func smallPatchInAConflictFieldIsAControlPoint() throws {
+        let inPatch: (Int, Int) -> Bool = { x, y in hypot(Double(x) - 40, Double(y) - 20) < 5 }
+        let target = field(64, 48) { x, y in inPatch(x, y) ? 1 : 0 }
+        let conflict = field(64, 48) { x, y in inPatch(x, y) ? 0 : 1 }
+        let advice = try #require(LocalMaskAdvice.advise(width: 64, height: 48, target: target, conflict: conflict))
+        guard case let .controlPoint(center, _) = advice.kind else {
+            Issue.record("expected a Control Point, got \(advice.kind)")
+            return
+        }
+        #expect(abs(center.x - 40.0 / 64) < 0.1 && abs(center.y - 20.0 / 48) < 0.1)
+    }
+
+    @Test func weightsSplitTheChannelIntoColorAndConflict() {
+        // Two oranges, one in the left half and one in the right, and a blue: the blue is no conflict.
+        let orangeA = SRGBColor(r: 0.9, g: 0.5, b: 0.1), orangeB = SRGBColor(r: 0.8, g: 0.45, b: 0.2), blue = SRGBColor(r: 0.1, g: 0.3, b: 0.9)
+        let pixels = (0..<30).map { i in i < 10 ? orangeA : i < 20 ? orangeB : blue }.map(\.linear)
+        let buffer = PixelBuffer(width: 30, height: 1, linear: pixels)
+        let channel = DxOMapping.channel(for: orangeA)
+        let weights = LocalMaskAdvice.weights(in: buffer, colors: [orangeA, orangeB, blue].map(\.oklab), index: 0,
+                                              channel: channel) { linear, _ in linear }
+        #expect(weights.target[0..<10].allSatisfy { $0 > 0 } && weights.target[10...].allSatisfy { $0 == 0 })
+        if DxOMapping.channel(for: orangeB) == channel { #expect(weights.conflict[10..<20].allSatisfy { $0 > 0 }) }
+        #expect(weights.conflict[20...].allSatisfy { $0 == 0 })
+    }
+}

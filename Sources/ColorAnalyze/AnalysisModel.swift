@@ -162,7 +162,11 @@ final class AnalysisModel {
 
     var markers: [Marker] = []
     var selectedMarkerID: Marker.ID? {
-        didSet { if selectedMarkerID != oldValue { refreshRegion() } }
+        didSet {
+            guard selectedMarkerID != oldValue else { return }
+            if shownMaskID != selectedMarkerID { shownMaskID = nil }
+            refreshRegion()
+        }
     }
 
     /// Ends text editing (the intention field keeps the keyboard otherwise), so arrow keys can nudge the
@@ -536,6 +540,13 @@ final class AnalysisModel {
     var regionCoverage: Double?
     /// Same region as a share of the subject-weighted photo; nil when weighting is off.
     var regionWeightedShare: Double?
+    /// The PhotoLab mask for each color that needs a local adjustment, as found for `maskAdviceKey`.
+    var maskAdvice: [Marker.ID: LocalMaskAdvice] = [:]
+    @ObservationIgnored var maskAdviceKey: Int?
+    /// The color whose mask shows over the photo instead of its plain region, while it is selected.
+    var shownMaskID: Marker.ID? {
+        didSet { if shownMaskID != oldValue { refreshRegion() } }
+    }
 
     var ignoreHoverUntil = Date.distantPast
 

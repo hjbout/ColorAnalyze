@@ -980,33 +980,88 @@ struct ColorWheelView: View {
             .frame(width: 62, alignment: .leading)
     }
 
-    /// The colors the photo-wide grading leaves short of their targets, and what a local adjustment still has to do.
+    /// The colors the photo-wide grading leaves short of their targets, what a local adjustment still has to do, and the
+    /// simplest mask for it.
     private func localSection(_ needs: [LocalNeed]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Local adjustments")
                 .font(.subheadline.weight(.semibold))
-                .help("The Color Grading wheels and HSL handles serve every color they touch, so these colors cannot get to their targets on their own. Mask them in PhotoLab: Show Regions marks where they are.")
+                .help("The Color Grading wheels and HSL handles serve every color they touch, so these colors cannot get to their targets on their own. A local adjustment in PhotoLab can turn them alone.")
             ForEach(needs) { need in
-                HStack(spacing: 8) {
-                    channelLabel(need.channel)
-                    Text(localValues(need))
-                        .monospacedDigit()
-                    Text("color \(need.number)")
-                        .foregroundStyle(.secondary)
-                    Spacer(minLength: 0)
-                    Button("Show Region") {
-                        model.showRegions = true
-                        model.selectedMarkerID = need.id
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 8) {
+                        channelLabel(need.channel)
+                        Text(localValues(need))
+                            .monospacedDigit()
+                        Text("color \(need.number)")
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 0)
+                        Button("Show Mask") {
+                            model.showRegions = true
+                            model.selectedMarkerID = need.id
+                            model.shownMaskID = need.id
+                        }
+                        .controlSize(.small)
+                        .help("Shows the mask on the photo: the color itself stays clear, red is what the mask must keep out, the lines are where to put the mask.")
                     }
-                    .controlSize(.small)
+                    if let advice = model.maskAdvice[need.id] {
+                        Text(maskText(advice, channel: need.channel))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.leading, 20)
+                    }
                 }
                 .font(.caption)
             }
-            Text("In the local adjustment, choose this channel in the HSL wheel (not the white one) and set these values, after this grading.")
+            Text("In the local adjustment, choose this channel in the HSL wheel (not the white one) and set these values, after this grading. That channel already picks the color: the mask only has to keep out the red areas, so it needs no color or hue selection.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .task(id: model.maskAdviceInputs(for: needs)) { await model.updateMaskAdvice(for: needs) }
     }
+
+    /// The mask to draw in PhotoLab for a local adjustment, in words.
+    private func maskText(_ advice: LocalMaskAdvice, channel: DxOChannel) -> String {
+        let others = "other \(channel.displayName.lowercased()) pixels"
+        let mask: String
+        switch advice.kind {
+        case .wholePhoto:
+            return "Mask: none needed. Hardly anything else in the photo falls in \(channel.displayName): let the adjustment cover the whole photo (a graduated filter dragged outside the frame, or brush everything)."
+        case .subject:
+            mask = "AI mask on the subject"
+        case .background:
+            mask = "AI mask on the subject, inverted (the background)"
+        case let .gradient(start, end):
+            mask = gradientText(start: start, end: end, aspect: Double(advice.width) / Double(max(1, advice.height)))
+        case let .controlPoint(_, radius):
+            mask = "one Control Point on the marked spot, radius about \(Int((radius * 100).rounded()))% of the long side"
+        }
+        var text = "Mask: \(mask) · covers \(percent(advice.coverage)) of the color, catches \(percent(advice.leak)) of the \(others)"
+        if advice.needsBrush { text += ". No simple mask keeps them out: brush out the red areas still in it" }
+        return text
+    }
+
+    /// A graduated filter in words: the edge it starts from and where it fades out.
+    private func gradientText(start: CGPoint, end: CGPoint, aspect: Double) -> String {
+        // The direction the filter fades toward, true to the photo's shape; y grows downward.
+        let angle = atan2(Double(end.y - start.y), Double(end.x - start.x) * aspect) * 180 / .pi
+        let step = (Int((angle / 45).rounded()) % 8 + 8) % 8
+        let names = ["left edge", "top-left corner", "top", "top-right corner", "right edge", "bottom-right corner", "bottom", "bottom-left corner"]
+        let from = names[step]
+        let fades: String
+        switch step {
+        case 0: fades = "full to \(percent(start.x)), gone at \(percent(end.x)) of the width"
+        case 2: fades = "full to \(percent(start.y)), gone at \(percent(end.y)) of the height"
+        case 4: fades = "full to \(percent(1 - start.x)), gone at \(percent(1 - end.x)) of the width from the right"
+        case 6: fades = "full to \(percent(1 - start.y)), gone at \(percent(1 - end.y)) of the height from the bottom"
+        default: fades = "fading out between the marked lines"
+        }
+        return "graduated filter from the \(from), \(fades)"
+    }
+
+    private func percent(_ value: Double) -> String { "\(Int((min(1, max(0, value)) * 100).rounded()))%" }
+    private func percent(_ value: CGFloat) -> String { percent(Double(value)) }
 
     /// What a local adjustment should still do for a color.
     private func localValues(_ need: LocalNeed) -> String {

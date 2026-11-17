@@ -153,6 +153,10 @@ struct PhotoMarkerView: View {
                     .interpolation(.high)
                     .allowsHitTesting(false)
             }
+            if let advice = model.shownMaskAdvice {
+                MaskGuide(kind: advice.kind)
+                    .allowsHitTesting(false)
+            }
         }
         .frame(width: size.width, height: size.height)
         .onTapGesture(count: 2) { location in
@@ -597,5 +601,43 @@ private struct LayoutIcon: View {
               model.showPreview, model.previewLayout == .full else { return false }
         model.holdsOriginalKey = true
         return true
+    }
+}
+
+/// Where to put the suggested PhotoLab mask over the photo: the three lines of a graduated filter (full, middle, gone) or
+/// the circle of a Control Point.
+private struct MaskGuide: View {
+    let kind: LocalMaskAdvice.Kind
+
+    var body: some View {
+        Canvas { context, size in
+            func point(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x * size.width, y: p.y * size.height) }
+            func stroke(_ path: Path, width: CGFloat, dash: [CGFloat] = []) {
+                context.stroke(path, with: .color(.black.opacity(0.55)), style: StrokeStyle(lineWidth: width + 2, dash: dash))
+                context.stroke(path, with: .color(.white), style: StrokeStyle(lineWidth: width, dash: dash))
+            }
+            switch kind {
+            case let .gradient(start, end):
+                let s = point(start), e = point(end)
+                let dx = e.x - s.x, dy = e.y - s.y, length = max(0.001, hypot(dx, dy))
+                // Long enough to cross the whole photo in any direction; the canvas clips it.
+                let reach = hypot(size.width, size.height)
+                let across = CGPoint(x: -dy / length * reach, y: dx / length * reach)
+                func line(through p: CGPoint) -> Path {
+                    Path { $0.move(to: CGPoint(x: p.x - across.x, y: p.y - across.y)); $0.addLine(to: CGPoint(x: p.x + across.x, y: p.y + across.y)) }
+                }
+                stroke(line(through: s), width: 2.5)
+                stroke(line(through: CGPoint(x: (s.x + e.x) / 2, y: (s.y + e.y) / 2)), width: 1.5, dash: [6, 4])
+                stroke(line(through: e), width: 1.5)
+            case let .controlPoint(center, radius):
+                let c = point(center), r = radius * max(size.width, size.height)
+                stroke(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), width: 2)
+                stroke(Path(ellipseIn: CGRect(x: c.x - r * 0.6, y: c.y - r * 0.6, width: 1.2 * r, height: 1.2 * r)), width: 1, dash: [5, 4])
+                context.fill(Path(ellipseIn: CGRect(x: c.x - 5, y: c.y - 5, width: 10, height: 10)), with: .color(.black.opacity(0.55)))
+                context.fill(Path(ellipseIn: CGRect(x: c.x - 4, y: c.y - 4, width: 8, height: 8)), with: .color(.white))
+            case .wholePhoto, .subject, .background:
+                break
+            }
+        }
     }
 }
