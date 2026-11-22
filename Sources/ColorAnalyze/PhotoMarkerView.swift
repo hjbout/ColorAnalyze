@@ -92,8 +92,16 @@ struct PhotoMarkerView: View {
                     onPress: { down in
                         // Mouse down shows the original too, but only in the full layout.
                         model.holdsOriginalMouse = down && model.showPreview && model.previewLayout == .full
+                    },
+                    onHover: { location in
+                        // The color under the pointer shows as a small cross on the wheel.
+                        guard let location else { model.hoverPhoto(at: nil); return }
+                        let p = upperLocation(location, pane: pane, gap: gap, stacked: stacked, beside: beside)
+                        guard visible.contains(p) else { model.hoverPhoto(at: nil); return }
+                        model.hoverPhoto(at: CGPoint(x: (p.x - rect.minX) / rect.width, y: (p.y - rect.minY) / rect.height))
                     }
                 ))
+                .onDisappear { model.hoverPhoto(at: nil) }
                 .onAppear {
                     HoldOriginalMonitor.shared.start(model)
                     keepViewportValid(image: image, fit: fit.size, pane: pane)

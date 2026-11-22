@@ -235,6 +235,19 @@ final class AnalysisModel {
     /// The reference palette color under the pointer in the reference panel; its area is lit up in the reference photo.
     var hoveredReferenceIndex: Int?
 
+    /// The color under the pointer on the photo, shown live as a small cross on the wheel; nil when the pointer is elsewhere.
+    var hoveredPhotoColor: SRGBColor?
+
+    /// Samples the photo under the pointer (`location` normalized to 0...1, nil = off the photo) for the cross on the wheel.
+    func hoverPhoto(at location: CGPoint?) {
+        guard let location, let image, (0...1).contains(location.x), (0...1).contains(location.y) else {
+            if hoveredPhotoColor != nil { hoveredPhotoColor = nil }
+            return
+        }
+        let color = image.sampling.sample(at: location, radius: 0.004)
+        if color != hoveredPhotoColor { hoveredPhotoColor = color }
+    }
+
     /// Shows the photo with the suggested Color Grading tints and HSL hue turns applied (right of the divider).
     /// Whether the two-photo layout currently puts the preview beside the original (set by the photo view, for the layout button).
     var previewBeside = false

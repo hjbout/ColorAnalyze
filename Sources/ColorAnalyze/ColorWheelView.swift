@@ -150,6 +150,37 @@ struct WheelDots {
     }
 }
 
+/// A small cross on the wheel at the color under the pointer on the photo; it follows the pointer live.
+/// Its own view, so only the cross is redrawn while the pointer moves.
+struct HoverCross: View {
+    @Environment(AnalysisModel.self) private var model
+    var center: CGPoint
+    var radius: CGFloat
+
+    var body: some View {
+        if let color = model.hoveredPhotoColor {
+            let hsb = color.hsb
+            // With Pure Hue the colors sit in a ring: the cross goes to the outer lane, or the middle for a color without hue.
+            let reach = model.pureHue ? (color.chroma < WheelGeometry.huelessChroma ? 0 : WheelGeometry.pureHueRimReach) : hsb.s
+            let point = WheelGeometry.point(rgbHue: hsb.h, space: model.hueSpace, saturation: reach, center: center, radius: radius)
+            ZStack {
+                cross.stroke(.black.opacity(0.7), style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
+                cross.stroke(.white, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+            }
+            .frame(width: 14, height: 14)
+            .position(point)
+            .allowsHitTesting(false)
+        }
+    }
+
+    private var cross: Path {
+        Path { path in
+            path.move(to: CGPoint(x: 7, y: 1)); path.addLine(to: CGPoint(x: 7, y: 13))
+            path.move(to: CGPoint(x: 1, y: 7)); path.addLine(to: CGPoint(x: 13, y: 7))
+        }
+    }
+}
+
 /// Which markers the wheel shows once a graded version (or its prediction) exists.
 enum WheelMarkerMode: String, CaseIterable, Identifiable {
     case colors, targets, both
@@ -318,6 +349,8 @@ struct ColorWheelView: View {
                             }
                         }
                     }
+
+                    HoverCross(center: center, radius: radius)
                 }
                 .coordinateSpace(.named("wheel"))
                 .contentShape(Rectangle())
