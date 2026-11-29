@@ -17,6 +17,10 @@ public struct Session: Codable, Sendable, Equatable {
         public var isProtected: Bool?
         /// sRGB hue the color was aimed at by hand; nil = the automatic target.
         public var targetHue: Double?
+        /// Number (0-based) of the harmony's spoke the color was aimed at by hand; nil = none. Absent in older sessions.
+        public var targetSpoke: Int?
+        /// How much more (+) or less (−) saturated the color should become, as a fraction of its chroma; nil = as it is.
+        public var targetSaturation: Double?
         /// Number (0-based) of the reference palette color chosen by hand for this color; nil = the nearest one.
         public var referenceIndex: Int?
         /// Radius the color is averaged over, as a fraction of the photo's short side; nil = the default.
@@ -25,7 +29,10 @@ public struct Session: Codable, Sendable, Equatable {
         public var isAccent: Bool?
 
         public init(x: Double, y: Double, hex: String, isProtected: Bool? = nil, targetHue: Double? = nil,
-                    referenceIndex: Int? = nil, sampleRadius: Double? = nil, isAccent: Bool? = nil) {
+                    referenceIndex: Int? = nil, sampleRadius: Double? = nil, isAccent: Bool? = nil, targetSpoke: Int? = nil,
+                    targetSaturation: Double? = nil) {
+            self.targetSpoke = targetSpoke
+            self.targetSaturation = targetSaturation
             self.isAccent = isAccent
             self.sampleRadius = sampleRadius
             self.targetHue = targetHue
@@ -76,6 +83,8 @@ public struct Session: Codable, Sendable, Equatable {
     public var colorCount: Int
     /// How many of the colors are accents (small, striking colors); nil = 0.
     public var accents: Int?
+    /// How the colors were found (`ColorSelection`); nil = by area, as older sessions did.
+    public var selection: String?
     /// Subject weighting ("moderate", "strong"); nil = off.
     public var weighting: String?
     public var markers: [Marker]
@@ -98,8 +107,9 @@ public struct Session: Codable, Sendable, Equatable {
                 weighting: String? = nil, markers: [Marker], harmony: String? = nil, harmonyRotation: Double? = nil,
                 hueSpace: String? = nil, compareMode: String? = nil, splitPosition: Double? = nil,
                 intention: String? = nil, reference: String? = nil, variants: [Variant]? = nil,
-                accents: Int? = nil) {
+                accents: Int? = nil, selection: String? = nil) {
         self.accents = accents
+        self.selection = selection
         self.savedAt = savedAt
         self.photo = photo
         self.graded = graded

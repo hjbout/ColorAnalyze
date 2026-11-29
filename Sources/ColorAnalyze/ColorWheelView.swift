@@ -1,3 +1,4 @@
+import AppKit
 import ColorCore
 import SwiftUI
 
@@ -6,6 +7,18 @@ import SwiftUI
 enum WheelGeometry {
     static let hueZeroAngle = 0.0
     static let counterClockwise = true
+    /// Below this chroma a color has no hue worth reading: with Pure Hue it stays in the middle of the wheel.
+    static let huelessChroma = 0.006
+    /// With Pure Hue the colors run in lanes: from the rim, or just inside the targets when those are on the wheel.
+    static let pureHueRimReach = 0.9, pureHueReach = 0.68, pureHueLaneStep = 0.17, pureHueLanes = 4
+    static let aimReach = 0.97, aimLanes = 3
+    static let aimDiameter: CGFloat = 18
+    /// Targets in one lane overlap a little: their numbers stay readable and the lanes stay clear of the colors.
+    static let aimLaneGap: CGFloat = 14
+    /// How close to a spoke, in degrees on the wheel, a target snaps to it.
+    static let spokeSnap = 4.0
+    /// The gap in degrees between target and prediction from which it is drawn.
+    static let shownAimGap = 5.0
 
     static func point(hue: Double, saturation: Double, center: CGPoint, radius: CGFloat) -> CGPoint {
         let a = (hueZeroAngle + (counterClockwise ? hue : -hue)) * .pi / 180
@@ -37,6 +50,16 @@ enum WheelGeometry {
         case .munsell: munsellWheel
         case .itten: ittenWheel
         }
+    }
+
+    /// For the Large Wheel layout, where the shared bitmap goes soft on a Retina display. Made the first time a wheel is shown that large.
+    @MainActor private static var sharpWheels: [HueSpace: CGImage] = [:]
+
+    @MainActor static func sharpWheelImage(for space: HueSpace) -> CGImage {
+        if let image = sharpWheels[space] { return image }
+        let image = renderWheel(size: 1440, space: space)
+        sharpWheels[space] = image
+        return image
     }
 
     /// Position of a color's sRGB hue on the wheel of `space`.
@@ -79,6 +102,85 @@ enum PaneTab: String, CaseIterable, Identifiable {
     static let storageKey = "rightPaneTab"
 }
 
+/// How far from the center each dot of the wheel sits (1 = the rim), one entry per marker.
+struct WheelDots {
+    var colors: [Double]
+    var after: [Double?]
+    var aims: [Double?]
+    var pureHue: Bool
+
+    /// The size of a color's dot. With Pure Hue the dots are smaller: they share a ring, and size is all that is left to
+    /// tell them apart by share.
+    static func diameter(_ marker: Marker, pureHue: Bool) -> CGFloat {
+        pureHue ? 14 + 16 * sqrt(marker.share) : 16 + 30 * sqrt(marker.share)
+    }
+
+    init(markers: [Marker], afterColors: [SRGBColor?], aimHues: [Double?], space: HueSpace, pureHue: Bool,
+         radius: CGFloat, showColors: Bool, showTargets: Bool) {
+        self.pureHue = pureHue
+        func degrees(_ size: CGFloat, reach: Double) -> Double { Double(size / (radius * reach)) * 180 / .pi }
+        let firstLane = aimHues.contains { $0 != nil } ? WheelGeometry.pureHueReach : WheelGeometry.pureHueRimReach
+        func reach(_ color: SRGBColor) -> Double { color.chroma < WheelGeometry.huelessChroma ? 0 : firstLane }
+        colors = markers.map { pureHue ? reach($0.color) : $0.color.hsb.s }
+        after = afterColors.map { color in color.map { pureHue ? reach($0) : $0.hsb.s } }
+        aims = [Double?](repeating: nil, count: markers.count)
+
+        if pureHue {
+            // Colors and predictions share the lanes: a prediction close to its color must not hide it.
+            var dots: [(position: Double, width: Double, set: (inout WheelDots, Double) -> Void)] = []
+            for (index, marker) in markers.enumerated() {
+                if showColors, colors[index] > 0 {
+                    dots.append((space.position(ofRGBHue: marker.color.hsb.h),
+                                 degrees(Self.diameter(marker, pureHue: true) + 3, reach: firstLane), { $0.colors[index] = $1 }))
+                }
+                if showTargets, let color = afterColors[index], after[index] != 0 {
+                    dots.append((space.position(ofRGBHue: color.hsb.h),
+                                 degrees(Self.diameter(marker, pureHue: true) + 3, reach: firstLane), { $0.after[index] = $1 }))
+                }
+            }
+            let lanes = WheelLanes.assign(positions: dots.map(\.position), widths: dots.map(\.width), count: WheelGeometry.pureHueLanes)
+            for (dot, lane) in zip(dots, lanes) { dot.set(&self, firstLane - WheelGeometry.pureHueLaneStep * Double(lane)) }
+        }
+
+        let aimed = aimHues.indices.filter { aimHues[$0] != nil }
+        let width = degrees(WheelGeometry.aimDiameter + 2, reach: WheelGeometry.aimReach)
+        let lanes = WheelLanes.assign(positions: aimed.map { space.position(ofRGBHue: aimHues[$0] ?? 0) },
+                                      widths: aimed.map { _ in width }, count: WheelGeometry.aimLanes)
+        for (index, lane) in zip(aimed, lanes) { aims[index] = WheelGeometry.aimReach - Double(WheelGeometry.aimLaneGap / radius) * Double(lane) }
+    }
+}
+
+/// A small cross on the wheel at the color under the pointer on the photo; it follows the pointer live.
+/// Its own view, so only the cross is redrawn while the pointer moves.
+struct HoverCross: View {
+    @Environment(AnalysisModel.self) private var model
+    var center: CGPoint
+    var radius: CGFloat
+
+    var body: some View {
+        if let color = model.hoveredPhotoColor {
+            let hsb = color.hsb
+            // With Pure Hue the colors sit in a ring: the cross goes to the outer lane, or the middle for a color without hue.
+            let reach = model.pureHue ? (color.chroma < WheelGeometry.huelessChroma ? 0 : WheelGeometry.pureHueRimReach) : hsb.s
+            let point = WheelGeometry.point(rgbHue: hsb.h, space: model.hueSpace, saturation: reach, center: center, radius: radius)
+            ZStack {
+                cross.stroke(.black.opacity(0.7), style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
+                cross.stroke(.white, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+            }
+            .frame(width: 14, height: 14)
+            .position(point)
+            .allowsHitTesting(false)
+        }
+    }
+
+    private var cross: Path {
+        Path { path in
+            path.move(to: CGPoint(x: 7, y: 1)); path.addLine(to: CGPoint(x: 7, y: 13))
+            path.move(to: CGPoint(x: 1, y: 7)); path.addLine(to: CGPoint(x: 13, y: 7))
+        }
+    }
+}
+
 /// Which markers the wheel shows once a graded version (or its prediction) exists.
 enum WheelMarkerMode: String, CaseIterable, Identifiable {
     case colors, targets, both
@@ -104,6 +206,8 @@ struct ColorWheelView: View {
     @Environment(AnalysisModel.self) private var model
     @AppStorage(WheelMarkerMode.storageKey) private var markerMode: WheelMarkerMode = .both
     @AppStorage(PaneTab.storageKey) private var tab: PaneTab = .harmony
+    /// Off hides the target grips (and their gaps to the predictions), for a clean view of the markers.
+    @AppStorage("showTargetHandles") private var showHandles = true
 
     /// The tab's name, with a warning sign when it holds a warning that is easy to miss.
     private func tabTitle(_ tab: PaneTab) -> String {
@@ -124,14 +228,22 @@ struct ColorWheelView: View {
         let showColors = original || !model.hasAfterColors || markerMode != .targets
         let showTargets = !original && model.hasAfterColors && markerMode != .colors
         let scopeRequest = model.pixelScopeRequest(after: showTargets)
+        let afterColors = model.markers.map { model.afterColor(for: $0) }
+        let canEditTargets = model.canEditTargets
+        let aimHues = model.markers.map { canEditTargets ? model.aimHue(for: $0) : nil }
+        let showAims = showHandles && canEditTargets && !original && (!model.hasAfterColors || markerMode != .colors)
+        let isLarge = model.workspaceLayout == .largeWheel
         VStack(spacing: 16) {
             GeometryReader { geo in
                 // Leave room for the rotation handle, which sits 7% outside the rim at any angle.
                 let side = min(geo.size.width, geo.size.height) - 68
                 let radius = side / 2
                 let center = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
+                let dots = WheelDots(markers: model.markers, afterColors: afterColors, aimHues: showAims ? aimHues : [],
+                                     space: model.hueSpace, pureHue: model.pureHue, radius: radius,
+                                     showColors: showColors, showTargets: showTargets)
                 ZStack {
-                    Image(decorative: WheelGeometry.wheelImage(for: model.hueSpace), scale: 1)
+                    Image(decorative: isLarge ? WheelGeometry.sharpWheelImage(for: model.hueSpace) : WheelGeometry.wheelImage(for: model.hueSpace), scale: 1)
                         .resizable()
                         .frame(width: side, height: side)
                         .shadow(color: .black.opacity(0.25), radius: 6)
@@ -160,29 +272,36 @@ struct ColorWheelView: View {
 
                     if model.isSeriesReferenceShown {
                         SeriesReferenceOverlay(palette: model.seriesPalette, space: model.hueSpace,
-                                               center: center, radius: radius)
+                                               center: center, radius: radius, pureHue: model.pureHue)
                     }
 
                     if let fit {
-                        HarmonyOverlay(fit: fit, markers: model.markers, center: center, radius: radius, showsShifts: showColors && !original)
+                        HarmonyOverlay(fit: fit, markers: model.markers, center: center, radius: radius, showsShifts: showColors && !original,
+                                       reaches: model.pureHue ? dots.colors : nil)
                             .allowsHitTesting(false)
                         rotationHandle(fit: fit, center: center, radius: radius)
                     }
 
                     if showColors && showTargets {
-                        AfterTrails(markers: model.markers, afterColors: model.markers.map { model.afterColor(for: $0) },
-                                    space: model.hueSpace, center: center, radius: radius)
+                        AfterTrails(markers: model.markers, afterColors: afterColors,
+                                    space: model.hueSpace, center: center, radius: radius, dots: model.pureHue ? dots : nil)
+                            .allowsHitTesting(false)
+                    }
+
+                    if showAims && showTargets {
+                        AimGaps(afterColors: afterColors, aimHues: aimHues, dots: dots, space: model.hueSpace, center: center, radius: radius)
                             .allowsHitTesting(false)
                     }
 
                     // The selected marker is linked to the series palette color it is closest to.
-                    if let id = model.selectedMarkerID, let marker = model.markers.first(where: { $0.id == id }),
-                       let match = model.seriesMatch(for: marker) {
-                        let from = marker.color.hsb, to = model.seriesPalette[match.index].color.hsb
+                    if let id = model.selectedMarkerID, let index = model.markers.firstIndex(where: { $0.id == id }),
+                       let match = model.seriesMatch(for: model.markers[index]) {
+                        let from = model.markers[index].color.hsb, shared = model.seriesPalette[match.index].color
                         Path { path in
-                            path.move(to: WheelGeometry.point(rgbHue: from.h, space: model.hueSpace, saturation: from.s,
+                            path.move(to: WheelGeometry.point(rgbHue: from.h, space: model.hueSpace, saturation: dots.colors[index],
                                                               center: center, radius: radius))
-                            path.addLine(to: WheelGeometry.point(rgbHue: to.h, space: model.hueSpace, saturation: to.s,
+                            path.addLine(to: WheelGeometry.point(rgbHue: shared.hsb.h, space: model.hueSpace,
+                                                                 saturation: SeriesReferenceOverlay.reach(of: shared, pureHue: model.pureHue),
                                                                  center: center, radius: radius))
                         }
                         .stroke(.white, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
@@ -193,10 +312,11 @@ struct ColorWheelView: View {
                     ForEach(Array(model.markers.enumerated()), id: \.element.id) { index, marker in
                         let hsb = marker.color.hsb
                         if showColors {
+                        let weakHue = model.pureHue && marker.color.chroma < DxOMapping.neutralChroma
                         MarkerBadge(number: index + 1, color: marker.color,
-                                    diameter: 16 + 30 * sqrt(marker.share),
-                                    isSelected: marker.id == model.selectedMarkerID, isAccent: marker.isAccent)
-                            .position(WheelGeometry.point(rgbHue: hsb.h, space: model.hueSpace, saturation: hsb.s,
+                                    diameter: WheelDots.diameter(marker, pureHue: model.pureHue),
+                                    isSelected: marker.id == model.selectedMarkerID, isAccent: marker.isAccent, isWeakHue: weakHue)
+                            .position(WheelGeometry.point(rgbHue: hsb.h, space: model.hueSpace, saturation: dots.colors[index],
                                                           center: center, radius: radius))
                             // No .onHover here: it makes the rotation handle's drag stop working. Tapping a
                             // marker selects it, which shows its region; the list rows do support hover.
@@ -204,48 +324,54 @@ struct ColorWheelView: View {
                                 model.selectedMarkerID = marker.id
                                 model.releaseKeyboardFocus()
                             }
-                            .help(String(format: "%@ · hue %.0f° · sat %.0f%%", marker.color.hex, hsb.h, hsb.s * 100))
+                            .help(String(format: "%@ · hue %.0f° · sat %.0f%%", marker.color.hex, hsb.h, hsb.s * 100)
+                                  + (weakHue ? " · weak hue: does not count for the harmony" : ""))
                         }
                     }
 
                     if showTargets {
                         ForEach(Array(model.markers.enumerated()), id: \.element.id) { index, marker in
-                            if let after = model.afterColor(for: marker) {
-                                let hsb = after.hsb
-                                let editable = model.canEditTargets && marker.color.chroma >= DxOMapping.neutralChroma
-                                GhostBadge(number: index + 1, color: after,
-                                           diameter: 16 + 30 * sqrt(marker.share), isManual: marker.targetHue != nil)
-                                    .position(WheelGeometry.point(rgbHue: hsb.h, space: model.hueSpace, saturation: hsb.s,
+                            if let after = afterColors[index] {
+                                GhostBadge(number: index + 1, color: after, diameter: WheelDots.diameter(marker, pureHue: model.pureHue),
+                                           isWeakHue: model.pureHue && min(marker.color.chroma, after.chroma) < DxOMapping.neutralChroma)
+                                    .position(WheelGeometry.point(rgbHue: after.hsb.h, space: model.hueSpace,
+                                                                  saturation: dots.after[index] ?? after.hsb.s,
                                                                   center: center, radius: radius))
-                                    .allowsHitTesting(editable)
-                                    .onTapGesture(count: 2) {
-                                        guard marker.targetHue != nil else { return }
-                                        model.registerMarkerUndo("Reset Target \(index + 1)")
-                                        model.setTargetHue(nil, for: marker.id)
-                                    }
-                                    .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .named("wheel"))
-                                        .onChanged { value in
-                                            if model.draggingTargetID != marker.id {
-                                                model.draggingTargetID = marker.id
-                                                model.registerMarkerUndo("Move Target \(index + 1)")
-                                            }
-                                            let position = WheelGeometry.hue(at: value.location, center: center)
-                                            model.setTargetHue(model.hueSpace.rgbHue(atPosition: position).rounded(), for: marker.id)
-                                        }
-                                        .onEnded { _ in model.draggingTargetID = nil })
-                                    .help(editable ? "Drag to aim this color at another hue; double-click to reset" : "")
+                                    .allowsHitTesting(false)
                             }
                         }
                     }
+
+                    if showAims {
+                        ForEach(Array(model.markers.enumerated()), id: \.element.id) { index, marker in
+                            if let aim = aimHues[index], let reach = dots.aims[index] {
+                                aimHandle(marker, number: index + 1, hue: aim, reach: reach, center: center, radius: radius)
+                            }
+                        }
+                    }
+
+                    HoverCross(center: center, radius: radius)
                 }
                 .coordinateSpace(.named("wheel"))
                 .contentShape(Rectangle())
                 .onTapGesture { model.selectedMarkerID = nil }
                 .task(id: scopeRequest?.key) {
-                    if let scopeRequest { await model.renderPixelScope(scopeRequest) }
+                    if let scopeRequest { model.renderPixelScope(scopeRequest) }
                 }
             }
             .aspectRatio(1, contentMode: .fit)
+            .overlay(alignment: .topLeading) { projectionPicker }
+            .overlay(alignment: .bottomLeading) {
+                Toggle("Grips", isOn: $showHandles)
+                    .toggleStyle(.checkbox)
+                    .font(.caption)
+                    .disabled(!canEditTargets)
+                    .padding(.leading, 20)
+                    .help("Show the grips of the targets, to drag them to another hue. Off gives a clean view of the markers on the wheel.")
+            }
+            .overlay(alignment: .bottomTrailing) {
+                WheelLegendButton().padding(.trailing, 20)
+            }
             .overlay(alignment: .topTrailing) {
                 if model.hasAfterColors {
                     HStack(spacing: 2) {
@@ -275,40 +401,146 @@ struct ColorWheelView: View {
                 }
             }
 
-            LightnessStrip(markers: model.markers, selectedID: model.selectedMarkerID,
-                           afterColors: model.markers.map { model.afterColor(for: $0) })
+            targetSaturationRow
                 .padding(.horizontal, 20)
 
-            Picker("Panel", selection: $tab) {
-                ForEach(PaneTab.allCases) { Text(tabTitle($0)).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding(.horizontal, 20)
-            .help("Harmony: choose the harmony. Grading: steer the suggestion. PhotoLab: everything to set in PhotoLab (⌥⌘1, ⌥⌘2, ⌥⌘3).")
+            if !isLarge {
+                LightnessStrip(markers: model.markers, selectedID: model.selectedMarkerID, afterColors: afterColors)
+                    .padding(.horizontal, 20)
 
-            ScrollView {
-                Group {
-                    switch tab {
-                    case .harmony: harmonyTab(fit: fit)
-                    case .grading: gradingTab
-                    case .photoLab: photoLabTab
-                    }
+                Picker("Panel", selection: $tab) {
+                    ForEach(PaneTab.allCases) { Text(tabTitle($0)).tag($0) }
                 }
+                .pickerStyle(.segmented)
+                .labelsHidden()
                 .padding(.horizontal, 20)
-                .padding(.bottom, 12)
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if tab == .grading { amountBar }
+                .help("Harmony: choose the harmony. Grading: steer the suggestion. PhotoLab: everything to set in PhotoLab (⌥⌘1, ⌥⌘2, ⌥⌘3).")
+
+                ScrollView {
+                    Group {
+                        switch tab {
+                        case .harmony: harmonyTab(fit: fit)
+                        case .grading: gradingTab
+                        case .photoLab: photoLabTab
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 12)
+                }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if tab == .grading { amountBar }
+                }
             }
         }
         .padding(.top, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if isLarge { amountBar.disabled(!model.hasGrading) }
+        }
+        // Here, and not in the Grading tab: the steering changes the preview, also while that tab is not on screen.
+        .task(id: model.steeringRequestKey) { if await model.settled() { await model.refreshSteering() } }
         // The subject map is detected for the separation check whether or not the colors are weighted.
         .task(id: model.image?.url) { await model.prepareSubject() }
-        .task(id: model.separationRequestKey) { await model.refreshSeparation() }
-        .task(id: model.contrastRequestKey) { await model.refreshContrastProfile() }
-        .task(id: model.contrastRequestKey) { await model.refreshToneCheck() }
+        .task(id: model.separationRequestKey) { if await model.settled() { await model.refreshSeparation() } }
+        .task(id: model.contrastRequestKey) {
+            guard await model.settled() else { return }
+            await model.refreshContrastProfile()
+            await model.refreshToneCheck()
+        }
+    }
+
+    /// Natural shows saturation as the distance from the center; Pure Hue puts every color on the rim.
+    private var projectionPicker: some View {
+        HStack(spacing: 2) {
+            ForEach([false, true], id: \.self) { pure in
+                let selected = model.pureHue == pure
+                Button {
+                    model.pureHue = pure
+                } label: {
+                    Text(pure ? "Pure Hue" : "Natural")
+                        .font(.system(size: 11, weight: .semibold))
+                        .padding(.horizontal, 8)
+                        .frame(height: 22)
+                        .foregroundStyle(selected ? Color.white : Color.primary)
+                        .background(selected ? Color.accentColor : Color.clear, in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(.regularMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(.primary.opacity(0.12)))
+        .shadow(color: .black.opacity(0.2), radius: 2, y: 1)
+        .padding(.leading, 20)
+        .help("Natural: the further from the center, the more saturated. Pure Hue: every color on the rim, so the hue of a pale color can be read (H). Dots with a dotted ring have too little color to count for the harmony.")
+    }
+
+    /// How much more or less saturated the selected color should become. The row stays in place, also without a selection,
+    /// so the wheel does not jump.
+    private var targetSaturationRow: some View {
+        let index = model.markers.firstIndex { $0.id == model.selectedMarkerID }
+        let marker = index.map { model.markers[$0] }
+        let enabled = model.canEditTargets && (marker?.color.chroma ?? 0) >= DxOMapping.neutralChroma
+        let percent = ((marker?.targetSaturation ?? 0) * 100).rounded()
+        return HStack(spacing: 6) {
+            Text("Saturation")
+                .foregroundStyle(enabled ? .primary : .secondary)
+            // Which color the slider is for; the place is kept without one, so the slider does not jump.
+            ZStack {
+                if enabled, let index, let marker {
+                    MarkerBadge(number: index + 1, color: marker.color, diameter: 16)
+                }
+            }
+            .frame(width: 16, height: 16)
+            ResettableSlider(value: Binding(get: { percent }, set: { value in
+                if let id = marker?.id { model.setTargetSaturation(value.rounded() / 100, for: id) }
+            }), range: -100...100, resetValue: 0)
+            Text("\(percent > 0 ? "+" : "")\(Int(percent)) %")
+                .monospacedDigit()
+                .foregroundStyle(enabled ? .primary : .secondary)
+                .frame(width: 38, alignment: .trailing)
+            SideStepper(canLower: percent > -100, canRaise: percent < 100) { step in
+                if let id = marker?.id { model.setTargetSaturation((percent + step) / 100, for: id) }
+            }
+        }
+        .font(.caption)
+        .frame(height: 20)
+        .disabled(!enabled)
+        .help(enabled ? "Target saturation of color \((index ?? 0) + 1): how much more or less saturated it should become. PhotoLab's HSL Saturation of its channel does this, so other colors in that channel go along. Drag, or use the triangles for steps of 1; double-click the slider to reset."
+                      : "Target saturation: select a color with a target to aim it at more or less saturation")
+    }
+
+    /// The grip of a color's target: it stays under the cursor, wherever the grading can bring the color.
+    private func aimHandle(_ marker: Marker, number: Int, hue: Double, reach: Double, center: CGPoint, radius: CGFloat) -> some View {
+        AimHandle(number: number, hue: hue, diameter: WheelGeometry.aimDiameter, isManual: marker.hasManualTarget)
+            .position(WheelGeometry.point(rgbHue: hue, space: model.hueSpace, saturation: reach, center: center, radius: radius))
+            .onTapGesture(count: 2) {
+                guard marker.hasManualTarget else { return }
+                model.registerMarkerUndo("Reset Target \(number)")
+                model.resetTarget(marker.id)
+            }
+            .onTapGesture {
+                model.selectedMarkerID = marker.id
+                model.releaseKeyboardFocus()
+            }
+            .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .named("wheel"))
+                .onChanged { value in
+                    if model.draggingTargetID != marker.id {
+                        model.draggingTargetID = marker.id
+                        model.selectedMarkerID = marker.id
+                        model.registerMarkerUndo("Move Target \(number)")
+                    }
+                    let position = WheelGeometry.hue(at: value.location, center: center)
+                    if !NSEvent.modifierFlags.contains(.option), model.effectiveGradingTarget == .harmony,
+                       let spoke = model.harmony?.spoke(near: position, within: WheelGeometry.spokeSnap) {
+                        model.setTargetSpoke(spoke, for: marker.id)
+                    } else {
+                        model.setTargetHue(model.hueSpace.rgbHue(atPosition: position).rounded(), for: marker.id)
+                    }
+                }
+                .onEnded { _ in model.draggingTargetID = nil })
+            .help("Target of color \(number). Drag to aim it at another hue: it snaps to the spokes, and turns with the harmony there (hold ⌥ to place it freely). Click to select it for the Saturation slider under the wheel, double-click to reset.")
     }
 
     private func seriesFitView(_ fit: PhotoConsistency, after: PhotoConsistency?) -> some View {
@@ -409,6 +641,7 @@ struct ColorWheelView: View {
                         Text(kind.displayName).tag(HarmonyKind?.some(kind))
                     }
                 }
+                harmonyRanking(current: fit)
                 if let fit {
                     HStack {
                         Text("\(fit.kind.displayName)\(model.harmonyChoice == nil ? " (detected)" : "")")
@@ -771,7 +1004,145 @@ struct ColorWheelView: View {
                 }
                 Divider()
                 hslSection
+                let needs = model.localNeeds
+                if !needs.isEmpty {
+                    Divider()
+                    localSection(needs)
+                }
             }
+        }
+    }
+
+    /// The dot and name of an HSL channel, at the start of a row.
+    @ViewBuilder
+    private func channelLabel(_ channel: DxOChannel) -> some View {
+        Circle()
+            .fill(SRGBColor.fromHSB(h: channel.centerHue ?? 0, s: 0.75, b: 0.95).swiftUIColor)
+            .frame(width: 12, height: 12)
+        Text(channel.displayName)
+            .frame(width: 62, alignment: .leading)
+    }
+
+    /// The colors the photo-wide grading leaves short of their targets, what a local adjustment still has to do, and the
+    /// simplest mask for it.
+    private func localSection(_ needs: [LocalNeed]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Local adjustments")
+                .font(.subheadline.weight(.semibold))
+                .help("The Color Grading wheels and HSL handles serve every color they touch, so these colors cannot get to their targets on their own. A local adjustment in PhotoLab can turn them alone.")
+            ForEach(needs) { need in
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 8) {
+                        channelLabel(need.channel)
+                        Text(localValues(need))
+                            .monospacedDigit()
+                        Text("color \(need.number)")
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 0)
+                        Button("Show Mask") {
+                            model.showRegions = true
+                            model.selectedMarkerID = need.id
+                            model.shownMaskID = need.id
+                        }
+                        .controlSize(.small)
+                        .help("Shows the mask on the photo: the color itself stays clear, red is what the mask must keep out, the lines are where to put the mask. A graduated filter also gets a yellow wash on the side it works on, from 100% to 0%.")
+                    }
+                    if let advice = model.maskAdvice[need.id] {
+                        Text(maskText(advice, channel: need.channel))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.leading, 20)
+                    }
+                }
+                .font(.caption)
+            }
+            Text("In the local adjustment, choose this channel in the HSL wheel (not the white one) and set these values, after this grading. That channel already picks the color: the mask only has to keep out the red areas, so it needs no color or hue selection.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .task(id: model.maskAdviceInputs(for: needs)) { await model.updateMaskAdvice(for: needs) }
+    }
+
+    /// The mask to draw in PhotoLab for a local adjustment, in words.
+    private func maskText(_ advice: LocalMaskAdvice, channel: DxOChannel) -> String {
+        let others = "other \(channel.displayName.lowercased()) pixels"
+        let mask: String
+        switch advice.kind {
+        case .wholePhoto:
+            return "Mask: none needed. Hardly anything else in the photo falls in \(channel.displayName): let the adjustment cover the whole photo (a graduated filter dragged outside the frame, or brush everything)."
+        case .subject:
+            mask = "AI mask on the subject"
+        case .background:
+            mask = "AI mask on the subject, inverted (the background)"
+        case let .gradient(start, end):
+            mask = gradientText(start: start, end: end, aspect: Double(advice.width) / Double(max(1, advice.height)))
+        case let .controlPoint(_, radius):
+            mask = "one Control Point on the marked spot, radius about \(Int((radius * 100).rounded()))% of the long side"
+        }
+        var text = "Mask: \(mask) · covers \(percent(advice.coverage)) of the color, catches \(percent(advice.leak)) of the \(others)"
+        if advice.needsBrush { text += ". No simple mask keeps them out: brush out the red areas still in it" }
+        return text
+    }
+
+    /// A graduated filter in words: the edge it starts from and where it fades out.
+    private func gradientText(start: CGPoint, end: CGPoint, aspect: Double) -> String {
+        // The direction the filter fades toward, true to the photo's shape; y grows downward.
+        let angle = atan2(Double(end.y - start.y), Double(end.x - start.x) * aspect) * 180 / .pi
+        let step = (Int((angle / 45).rounded()) % 8 + 8) % 8
+        let names = ["left edge", "top-left corner", "top", "top-right corner", "right edge", "bottom-right corner", "bottom", "bottom-left corner"]
+        let from = names[step]
+        let fades: String
+        switch step {
+        case 0: fades = "full to \(percent(start.x)), gone at \(percent(end.x)) of the width"
+        case 2: fades = "full to \(percent(start.y)), gone at \(percent(end.y)) of the height"
+        case 4: fades = "full to \(percent(1 - start.x)), gone at \(percent(1 - end.x)) of the width from the right"
+        case 6: fades = "full to \(percent(1 - start.y)), gone at \(percent(1 - end.y)) of the height from the bottom"
+        default: fades = "fading out between the marked lines"
+        }
+        return "graduated filter from the \(from), \(fades)"
+    }
+
+    private func percent(_ value: Double) -> String { "\(Int((min(1, max(0, value)) * 100).rounded()))%" }
+    private func percent(_ value: CGFloat) -> String { percent(Double(value)) }
+
+    /// What a local adjustment should still do for a color.
+    private func localValues(_ need: LocalNeed) -> String {
+        var parts: [String] = []
+        if need.isShort || (need.saturation == nil && abs(need.turn) >= 0.5) { parts.append("Hue \(signedRounded(need.turn, unit: "°"))") }
+        if let saturation = need.saturation { parts.append("Saturation \(signedRounded(saturation, unit: ""))") }
+        return parts.isEmpty ? "shares a handle" : parts.joined(separator: " · ")
+    }
+
+    /// All harmonies by how well they fit the colors as they are, to choose from.
+    @ViewBuilder
+    private func harmonyRanking(current fit: HarmonyFit?) -> some View {
+        let ranking = model.harmonyRanking(space: model.hueSpace)
+        if !ranking.isEmpty {
+            VStack(alignment: .leading, spacing: 1) {
+                ForEach(ranking, id: \.kind) { option in
+                    let selected = option.kind == fit?.kind
+                    Button {
+                        model.harmonyChoice = option.kind
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "checkmark")
+                                .font(.caption2.weight(.bold))
+                                .opacity(selected ? 1 : 0)
+                            Text(option.kind.displayName)
+                            Spacer()
+                            Text(String(format: "±%.0f°", option.deviation))
+                                .monospacedDigit()
+                                .foregroundStyle(fitColor(option.deviation))
+                        }
+                        .font(.caption)
+                        .padding(.vertical, 2)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .help("Every harmony at its best rotation, with how far the colors are from it now. The best one is first, simpler harmonies winning a close call, but the choice is yours.")
         }
     }
 
@@ -795,7 +1166,7 @@ struct ColorWheelView: View {
     @ViewBuilder
     private var hslSection: some View {
         let hue = model.effectiveGradingTarget == .emphasize ? [] : model.hslSuggestions
-        let saturation = model.activeSteering?.option.saturation ?? [:]
+        let saturation = model.hslSaturations
         let channels = DxOChannel.allCases.filter { channel in
             hue.contains { $0.channel == channel } || saturation[channel] != nil
         }
@@ -816,11 +1187,7 @@ struct ColorWheelView: View {
             ForEach(channels, id: \.self) { channel in
                 let suggestion = hue.first { $0.channel == channel }
                 HStack(spacing: 8) {
-                    Circle()
-                        .fill(SRGBColor.fromHSB(h: channel.centerHue ?? 0, s: 0.75, b: 0.95).swiftUIColor)
-                        .frame(width: 12, height: 12)
-                    Text(channel.displayName)
-                        .frame(width: 62, alignment: .leading)
+                    channelLabel(channel)
                     if let suggestion {
                         Text("Hue \(signedRounded(suggestion.hueShift, unit: "°"))"
                              + (channel.direction(of: suggestion.hueShift).map { " → \($0.displayName.lowercased())" } ?? ""))
@@ -846,7 +1213,7 @@ struct ColorWheelView: View {
                 }
             }
             if !saturation.isEmpty {
-                Text("Saturation is chosen for the contrasts your intention asks for. Set it in PhotoLab's HSL palette; a Color Grading preset cannot carry it.")
+                Text("Saturation comes from your target saturations and the contrasts your intention asks for. Set it in PhotoLab's HSL palette; a Color Grading preset cannot carry it.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -901,7 +1268,6 @@ struct ColorWheelView: View {
         }
         .font(.caption)
         .fixedSize(horizontal: false, vertical: true)
-        .task(id: model.steeringRequestKey) { await model.refreshSteering() }
     }
 
     /// How well the subject stands apart from the background, and what the grading does to it.
@@ -1035,13 +1401,20 @@ struct SeriesReferenceOverlay: View {
     let space: HueSpace
     let center: CGPoint
     let radius: CGFloat
+    var pureHue = false
+
+    /// Where the diamond of a color sits: with Pure Hue on its own ring, between the targets and the colors.
+    static func reach(of color: SRGBColor, pureHue: Bool) -> Double {
+        guard pureHue else { return color.hsb.s }
+        return color.chroma < WheelGeometry.huelessChroma ? 0 : 0.88
+    }
 
     var body: some View {
         ZStack {
             ForEach(Array(palette.enumerated()), id: \.offset) { index, shared in
                 let hsb = shared.color.hsb
                 ReferenceDiamond(number: index + 1, color: shared.color, size: 20 + 24 * sqrt(shared.share))
-                    .position(WheelGeometry.point(rgbHue: hsb.h, space: space, saturation: hsb.s,
+                    .position(WheelGeometry.point(rgbHue: hsb.h, space: space, saturation: Self.reach(of: shared.color, pureHue: pureHue),
                                                   center: center, radius: radius))
             }
         }
@@ -1068,7 +1441,7 @@ struct ReferenceDiamond: View {
                         .rotationEffect(.degrees(45))
                 }
                 .shadow(color: .black.opacity(0.5), radius: 2.5, y: 1)
-            Text("\(number)")
+            Text(verbatim: "\(number)")
                 .font(.system(size: max(8, size * 0.32), weight: .bold, design: .rounded))
                 .foregroundStyle(color.contrastingText)
         }
@@ -1084,6 +1457,8 @@ struct HarmonyOverlay: View {
     let radius: CGFloat
     /// Draws the arc from each color to its target; off when the color markers are hidden, which the arcs start from.
     var showsShifts = true
+    /// Where each marker sits on the wheel when that is not its saturation.
+    var reaches: [Double]?
 
     var body: some View {
         ZStack {
@@ -1117,8 +1492,9 @@ struct HarmonyOverlay: View {
 
             if showsShifts {
             Path { path in
-                for marker in markers where DxOMapping.harmonyWeight(color: marker.color, share: 1) > 0 {
+                for (index, marker) in markers.enumerated() where DxOMapping.harmonyWeight(color: marker.color, share: 1) > 0 {
                     let hsb = marker.color.hsb
+                    let reach = reaches?[index] ?? min(hsb.s, 1.1)
                     // From the color's position to its target's position, along the wheel the harmony lives on.
                     let start = fit.space.position(ofRGBHue: hsb.h)
                     let shift = marker.targetShift(harmony: fit) ?? 0
@@ -1127,10 +1503,10 @@ struct HarmonyOverlay: View {
                     let steps = max(2, Int(abs(delta) / 2))
                     for step in 0...steps {
                         let p = WheelGeometry.point(hue: start + delta * Double(step) / Double(steps),
-                                                    saturation: min(hsb.s, 1.1), center: center, radius: radius)
+                                                    saturation: reach, center: center, radius: radius)
                         step == 0 ? path.move(to: p) : path.addLine(to: p)
                     }
-                    let end = WheelGeometry.point(hue: start + delta, saturation: min(hsb.s, 1.1), center: center, radius: radius)
+                    let end = WheelGeometry.point(hue: start + delta, saturation: reach, center: center, radius: radius)
                     path.addEllipse(in: CGRect(x: end.x - 3, y: end.y - 3, width: 6, height: 6))
                 }
             }
@@ -1195,20 +1571,36 @@ struct AfterTrails: View {
     let space: HueSpace
     let center: CGPoint
     let radius: CGFloat
+    /// With Pure Hue: where the dots sit. The trails then run along the wheel, as a straight line would cut across it.
+    var dots: WheelDots?
 
     var body: some View {
         Path { path in
-            for (marker, afterColor) in zip(markers, afterColors) {
-                guard let after = afterColor else { continue }
-                let b = marker.color.hsb, a = after.hsb
-                let from = WheelGeometry.point(rgbHue: b.h, space: space, saturation: b.s, center: center, radius: radius)
-                let to = WheelGeometry.point(rgbHue: a.h, space: space, saturation: a.s, center: center, radius: radius)
+            for (index, pair) in zip(markers, afterColors).enumerated() {
+                guard let after = pair.1 else { continue }
+                let b = pair.0.color.hsb, a = after.hsb
+                let fromReach = dots?.colors[index] ?? b.s, toReach = dots?.after[index] ?? a.s
+                let from = WheelGeometry.point(rgbHue: b.h, space: space, saturation: fromReach, center: center, radius: radius)
+                let to = WheelGeometry.point(rgbHue: a.h, space: space, saturation: toReach, center: center, radius: radius)
                 let length = hypot(to.x - from.x, to.y - from.y)
                 guard length > 6 else { continue }
                 path.move(to: from)
+                var last = from
+                // A color in the middle has no hue to run along the wheel from.
+                if dots != nil, fromReach > 0, toReach > 0 {
+                    let start = space.position(ofRGBHue: b.h)
+                    let delta = ColorMath.signedAngle(from: start, to: space.position(ofRGBHue: a.h))
+                    let steps = max(2, Int(abs(delta) / 3))
+                    for step in 1..<steps {
+                        let t = Double(step) / Double(steps)
+                        last = WheelGeometry.point(hue: start + delta * t, saturation: fromReach + (toReach - fromReach) * t,
+                                                   center: center, radius: radius)
+                        path.addLine(to: last)
+                    }
+                }
                 path.addLine(to: to)
                 // Arrow head.
-                let angle = atan2(to.y - from.y, to.x - from.x)
+                let angle = atan2(to.y - last.y, to.x - last.x)
                 for side in [-1.0, 1.0] {
                     path.move(to: to)
                     path.addLine(to: CGPoint(x: to.x - 9 * cos(angle + side * 0.45),
@@ -1218,6 +1610,31 @@ struct AfterTrails: View {
         }
         .stroke(.white, style: StrokeStyle(lineWidth: 2, lineCap: .round))
         .shadow(color: .black.opacity(0.7), radius: 1.5)
+    }
+}
+
+/// What the grading does not reach: a thin line from each prediction to its target, where the two are clearly apart.
+struct AimGaps: View {
+    let afterColors: [SRGBColor?]
+    let aimHues: [Double?]
+    let dots: WheelDots
+    let space: HueSpace
+    let center: CGPoint
+    let radius: CGFloat
+
+    var body: some View {
+        Path { path in
+            for (index, after) in afterColors.enumerated() {
+                guard let after, let aim = aimHues[index], let reach = dots.aims[index], after.chroma >= DxOMapping.neutralChroma else { continue }
+                let gap = ColorMath.signedAngle(from: space.position(ofRGBHue: after.hsb.h), to: space.position(ofRGBHue: aim))
+                guard abs(gap) > WheelGeometry.shownAimGap else { continue }
+                path.move(to: WheelGeometry.point(rgbHue: after.hsb.h, space: space, saturation: dots.after[index] ?? after.hsb.s,
+                                                  center: center, radius: radius))
+                path.addLine(to: WheelGeometry.point(rgbHue: aim, space: space, saturation: reach, center: center, radius: radius))
+            }
+        }
+        .stroke(.white.opacity(0.85), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+        .shadow(color: .black.opacity(0.7), radius: 1)
     }
 }
 
@@ -1298,10 +1715,10 @@ struct ContrastProfileView: View {
                 ContrastBar(value: strength, after: after)
                     .frame(height: 6)
                 HStack(spacing: 0) {
-                    Text("\(Int((strength * 100).rounded()))")
+                    Text(verbatim: "\(Int((strength * 100).rounded()))")
                     if let after {
                         let progress = aim.map { ContrastProfile.progress(from: strength, to: after, toward: $0.aim) } ?? 0
-                        Text(" → \(Int((after * 100).rounded()))")
+                        Text(verbatim: " → \(Int((after * 100).rounded()))")
                             .foregroundStyle(progress > 0 ? Color.green : progress < 0 ? Color.red : Color.primary)
                     }
                 }
@@ -1414,7 +1831,7 @@ struct GradingStep<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Text("\(number)")
+                Text(verbatim: "\(number)")
                     .font(.caption.weight(.bold))
                     .foregroundStyle(.white)
                     .frame(width: 18, height: 18)

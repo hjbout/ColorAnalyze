@@ -18,6 +18,12 @@ struct Marker: Identifiable, Equatable {
     /// Set by dragging its target on the wheel: the sRGB hue this color is aimed at, instead of the harmony's (or the
     /// reference's) nearest target. It also beats the protection. nil = the automatic target.
     var targetHue: Double?
+    /// Set by snapping its target to a spoke of the harmony: the number (0-based) of that spoke, so the target turns with the
+    /// harmony. `targetHue` beats it, and a spoke the current harmony does not have counts as no target.
+    var targetSpoke: Int?
+    /// Set by hand: how much more (+) or less (−) saturated this color should become, as a fraction of its OKLab chroma.
+    /// nil = as it is.
+    var targetSaturation: Double?
     /// Set by hand: the reference palette color (0-based) this color is matched with, instead of the nearest one.
     var referenceIndex: Int?
     /// Set by hand: the radius its color is averaged over, as a fraction of the photo's short side. nil = the default.
@@ -28,14 +34,21 @@ struct Marker: Identifiable, Equatable {
 
     var sampleRadius: Double { customSampleRadius ?? AnalysisModel.defaultSampleRadius }
 
+    var hasManualTarget: Bool { targetHue != nil || targetSpoke != nil || targetSaturation != nil }
+
+    /// The sRGB hue aimed at by hand, nil without one. Without a harmony a spoke has no hue.
+    func manualTargetHue(harmony: HarmonyFit?) -> Double? {
+        HarmonyFit.manualTarget(hue: targetHue, spoke: targetSpoke, harmony: harmony)
+    }
+
     /// Signed hue shift (sRGB degrees) from `hue` (default: the color's own) to the target set by hand, nil without one.
-    func manualShift(fromHue hue: Double? = nil) -> Double? {
-        targetHue.map { ColorMath.signedAngle(from: hue ?? color.hsb.h, to: $0) }
+    func manualShift(fromHue hue: Double? = nil, harmony: HarmonyFit?) -> Double? {
+        manualTargetHue(harmony: harmony).map { ColorMath.signedAngle(from: hue ?? color.hsb.h, to: $0) }
     }
 
     /// Hue shift to the target: the one set by hand, else the harmony's.
     func targetShift(fromHue hue: Double? = nil, harmony: HarmonyFit?) -> Double? {
-        manualShift(fromHue: hue) ?? harmony?.shift(for: hue ?? color.hsb.h)
+        manualShift(fromHue: hue, harmony: harmony) ?? harmony?.shift(for: hue ?? color.hsb.h)
     }
 }
 
@@ -149,7 +162,11 @@ final class AnalysisModel {
 
     var markers: [Marker] = []
     var selectedMarkerID: Marker.ID? {
-        didSet { if selectedMarkerID != oldValue { refreshRegion() } }
+        didSet {
+            guard selectedMarkerID != oldValue else { return }
+            if shownMaskID != selectedMarkerID { shownMaskID = nil }
+            refreshRegion()
+        }
     }
 
     /// Ends text editing (the intention field keeps the keyboard otherwise), so arrow keys can nudge the
@@ -177,6 +194,9 @@ final class AnalysisModel {
 
     var gradingTarget = GradingTarget.harmony
 
+    /// True when there is a suggestion, for the menus: they would be rebuilt on every step of a drag if they asked `colorGrading`.
+    var hasGrading = false
+
     /// Grading setups pinned to compare and come back to; saved in the session.
     var variants: [GradeVariant] = []
 
@@ -184,8 +204,14 @@ final class AnalysisModel {
     var variantPreviews: [GradeVariant.ID: VariantPreview] = [:]
 
     /// Shows the variants side by side, instead of the photo with its markers.
-    /// Preview-focus mode: the color list and the wheel are hidden so the photo takes the whole window.
-    var previewFocus = false
+    /// How the window is divided between the photo, the color list and the wheel. Remembered.
+    var workspaceLayout = (AnalysisModel.remembered("workspaceLayout") as String?).flatMap(WorkspaceLayout.init(rawValue:)) ?? .standard {
+        didSet { if workspaceLayout != oldValue { remember(workspaceLayout.rawValue, as: "workspaceLayout") } }
+    }
+    var previewFocus: Bool { workspaceLayout == .previewFocus }
+    /// Goes to `layout`, or back to the standard layout when already there.
+    func toggleLayout(_ layout: WorkspaceLayout) { workspaceLayout = workspaceLayout == layout ? .standard : layout }
+
     var showVariantGrid = false {
         didSet { if showVariantGrid && variants.isEmpty { showVariantGrid = false } }
     }
@@ -198,6 +224,10 @@ final class AnalysisModel {
 
     @ObservationIgnored var whiteBalanceCache: (key: String, check: WhiteBalanceCheck)?
 
+    @ObservationIgnored var harmonyMemo = HarmonyMemo()
+
+    @ObservationIgnored var contrastAimsCache: (text: String, aims: [ContrastProfile.Kind: (aim: Intention.ContrastAim, words: [String])])?
+
     /// Overrides the series palette while it is set. Stays when another photo is opened, so one reference can
     /// serve a whole batch; it is not part of the saved session.
     var referencePhoto: ReferencePhoto?
@@ -205,7 +235,22 @@ final class AnalysisModel {
     /// The reference palette color under the pointer in the reference panel; its area is lit up in the reference photo.
     var hoveredReferenceIndex: Int?
 
+    /// The color under the pointer on the photo, shown live as a small cross on the wheel; nil when the pointer is elsewhere.
+    var hoveredPhotoColor: SRGBColor?
+
+    /// Samples the photo under the pointer (`location` normalized to 0...1, nil = off the photo) for the cross on the wheel.
+    func hoverPhoto(at location: CGPoint?) {
+        guard let location, let image, (0...1).contains(location.x), (0...1).contains(location.y) else {
+            if hoveredPhotoColor != nil { hoveredPhotoColor = nil }
+            return
+        }
+        let color = image.sampling.sample(at: location, radius: 0.004)
+        if color != hoveredPhotoColor { hoveredPhotoColor = color }
+    }
+
     /// Shows the photo with the suggested Color Grading tints and HSL hue turns applied (right of the divider).
+    /// Whether the two-photo layout currently puts the preview beside the original (set by the photo view, for the layout button).
+    var previewBeside = false
     var showPreview = AnalysisModel.remembered("showPreview") ?? false {
         didSet {
             if showPreview != oldValue { remember(showPreview, as: "showPreview"); refreshPreview() }
@@ -303,6 +348,14 @@ final class AnalysisModel {
         }
     }
 
+    /// What makes a color worth a marker: its area, or how outspoken it is. Remembered.
+    var colorSelection = (AnalysisModel.remembered("colorSelection") as String?).flatMap(ColorSelection.init(rawValue:)) ?? .distinctive {
+        didSet {
+            if colorSelection != oldValue { remember(colorSelection.rawValue, as: "colorSelection") }
+            if colorSelection != oldValue, !isRestoring { analyze() }
+        }
+    }
+
     /// nil = detect automatically.
     var harmonyChoice: HarmonyKind? {
         didSet {
@@ -357,6 +410,9 @@ final class AnalysisModel {
     /// The pixel scope as last rendered, and what it was rendered from.
     var pixelScopeImage: CGImage?
     @ObservationIgnored var pixelScopeKey: Int?
+    /// The render loop of the scope, while it runs, and the newest request waiting for it.
+    @ObservationIgnored var pixelScopeTask: Task<Void, Never>?
+    @ObservationIgnored var pendingPixelScope: PixelScopeRequest?
     /// Darkens everything but the detected subject, to show what the weighting is based on.
     var showSaliency = false {
         didSet {
@@ -452,11 +508,41 @@ final class AnalysisModel {
 
     /// When the sample size of a marker last changed (view state, see `dragStart`): a drag is one undo step.
     @ObservationIgnored var lastSampleRadiusChange: Date?
+    @ObservationIgnored var lastTargetSaturationChange: Date?
     /// Marker sample radius as a fraction of the photo's short side, and the range it can be set to per marker.
     nonisolated static let defaultSampleRadius = 0.015
     nonisolated static let sampleRadiusRange = 0.003...0.05
 
     // MARK: Region overlay
+
+    /// Shows every color on the rim of the wheel, whatever its saturation, so the hue of a pale color can be read. Only the
+    /// wheel changes: the harmony and the grading do not.
+    var pureHue = AnalysisModel.remembered("pureHue") ?? false {
+        didSet { if pureHue != oldValue { remember(pureHue, as: "pureHue") } }
+    }
+
+    /// The explanation of the marks on the wheel is open (view state; SwiftUI's @State cannot be used here, see the README).
+    var showWheelLegend = false
+
+    /// The "Export Graded Photo As…" dialog is open (view state; see `showWheelLegend`).
+    var showGradedPhotoExportSheet = false
+    /// The format and its settings, as last chosen in the "Export Graded Photo As…" dialog. Remembered between launches.
+    var gradedExportFormat = (AnalysisModel.remembered("gradedExportFormat") as String?).flatMap(GradedPhotoExport.Format.init(rawValue:)) ?? .jpeg {
+        didSet { if gradedExportFormat != oldValue { remember(gradedExportFormat.rawValue, as: "gradedExportFormat") } }
+    }
+    var gradedExportQuality = AnalysisModel.remembered("gradedExportQuality") ?? 0.95 {
+        didSet { if gradedExportQuality != oldValue { remember(gradedExportQuality, as: "gradedExportQuality") } }
+    }
+    var gradedExportJPEGProgressive = AnalysisModel.remembered("gradedExportJPEGProgressive") ?? false {
+        didSet { if gradedExportJPEGProgressive != oldValue { remember(gradedExportJPEGProgressive, as: "gradedExportJPEGProgressive") } }
+    }
+    var gradedExportTIFFCompression = (AnalysisModel.remembered("gradedExportTIFFCompression") as Int?)
+        .flatMap(GradedPhotoExport.TIFFCompression.init(rawValue:)) ?? .lzw {
+        didSet { if gradedExportTIFFCompression != oldValue { remember(gradedExportTIFFCompression.rawValue, as: "gradedExportTIFFCompression") } }
+    }
+    var gradedExportOptions: GradedPhotoExport.Options {
+        .init(quality: gradedExportQuality, jpegProgressive: gradedExportJPEGProgressive, tiffCompression: gradedExportTIFFCompression)
+    }
 
     var showRegions = AnalysisModel.remembered("showRegions") ?? true {
         didSet { if showRegions != oldValue { remember(showRegions, as: "showRegions"); refreshRegion() } }
@@ -467,6 +553,13 @@ final class AnalysisModel {
     var regionCoverage: Double?
     /// Same region as a share of the subject-weighted photo; nil when weighting is off.
     var regionWeightedShare: Double?
+    /// The PhotoLab mask for each color that needs a local adjustment, as found for `maskAdviceKey`.
+    var maskAdvice: [Marker.ID: LocalMaskAdvice] = [:]
+    @ObservationIgnored var maskAdviceKey: Int?
+    /// The color whose mask shows over the photo instead of its plain region, while it is selected.
+    var shownMaskID: Marker.ID? {
+        didSet { if shownMaskID != oldValue { refreshRegion() } }
+    }
 
     var ignoreHoverUntil = Date.distantPast
 
@@ -644,10 +737,11 @@ final class AnalysisModel {
         isAnalyzing = true
         let count = colorCount
         let accents = accentCount
+        let selection = colorSelection
         await prepareWeights()
         let pixelWeights = weights
         let found = await Task.detached(priority: .userInitiated) {
-            DominantColorAnalyzer.analyze(image.analysis, count: count, accents: accents, weights: pixelWeights)
+            DominantColorAnalyzer.analyze(image.analysis, count: count, accents: accents, weights: pixelWeights, selection: selection)
         }.value
         guard self.image?.url == image.url else { return }
         // A new analysis replaces hand-placed markers; Undo brings them back. Opening a photo is not undoable.

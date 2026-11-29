@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import os
 
 /// What a preview of the suggested grading applies.
 public struct GradePreviewSettings: Sendable, Equatable {
@@ -38,8 +39,9 @@ public struct GradePreviewSettings: Sendable, Equatable {
     /// HSL tool: Saturation and Luminance per channel (-100...100).
     public var hslSaturation: [DxOChannel: Double] = [:]
     public var hslLuminance: [DxOChannel: Double] = [:]
-    /// 1 = as suggested; more exaggerates the tints, to make a small suggestion visible. Hue turns are always
-    /// as suggested: they are large enough to see, and four times a turn of 30° is no preview of anything.
+    /// 1 = as suggested; more exaggerates the tints, the Light palette and HSL Saturation and Luminance, to make a small
+    /// suggestion visible (sliders stop at the end of their scale). Hue turns are always as suggested: they are large enough
+    /// to see, and four times a turn of 30° is no preview of anything.
     public var amount = 1.0
 
     public init(shadows: Tint = Tint(), midtones: Tint = Tint(), highlights: Tint = Tint(),
@@ -133,8 +135,8 @@ public enum GradePreview {
             var vectors = wheels.map(vector)
             // Master is not one direction times one curve: it has its own curve per channel and hue (see GradePreviewMasterTable).
             if settings.master.saturation != 0 {
-                masterGrids = GradePreview.masterChannelGrids(hue: Float(ColorMath.normalizeDegrees(settings.master.dxoHue)),
-                                                              scale: Float(settings.master.saturation / 100 * settings.amount))
+                masterGrids = Self.masterGrids(hue: Float(ColorMath.normalizeDegrees(settings.master.dxoHue)),
+                                               scale: Float(settings.master.saturation / 100 * settings.amount))
                 vectors[3] = .zero
             } else {
                 masterGrids = []
@@ -144,16 +146,19 @@ public enum GradePreview {
                 let l = Float(tint.luminance / 100 * settings.amount)
                 return l < 0 ? l * Self.negativeLuminanceGain : l
             }
-            toneGrid = settings.toneSliders.contains { $0 != 0 } ? Self.toneGrid(settings.toneSliders.map { Float($0 / 100) }) : []
+            // A slider of PhotoLab stays on its scale, however much the preview exaggerates it.
+            func exaggerated(_ value: Double) -> Double {
+                settings.amount == 1 ? value : min(100, max(-100, value * settings.amount))
+            }
+            toneGrid = settings.toneSliders.contains { $0 != 0 } ? Self.toneGrid(settings.toneSliders.map { Float(exaggerated($0) / 100) }) : []
             contrastGrid = settings.contrast != 0
-                ? Self.sampledGrid([(Float(settings.contrast / 100), GradePreview.contrastSamples)]) : []
+                ? Self.sampledGrid([(Float(exaggerated(settings.contrast) / 100), GradePreview.contrastSamples)]) : []
             hasWheels = tintVectors.contains { $0 != .zero } || luminances.contains { $0 != 0 } || !masterGrids.isEmpty
             if settings.balance == 0 {
                 tintGrids = Self.curveGrid
                 luminanceGrids = Self.luminanceGrid
             } else {
-                tintGrids = Self.balanced(Self.curveGrid, balance: Float(settings.balance))
-                luminanceGrids = Self.balanced(Self.luminanceGrid, balance: Float(settings.balance))
+                (tintGrids, luminanceGrids) = Self.balancedGrids(Float(settings.balance))
             }
 
             let shifts = settings.hueShifts.filter { abs($0.value) >= 0.01 }
@@ -164,8 +169,8 @@ public enum GradePreview {
             let saturations = settings.hslSaturation.filter { abs($0.value) >= 0.01 }
             let luminances = settings.hslLuminance.filter { abs($0.value) >= 0.01 }
             hasHSLScale = !saturations.isEmpty || !luminances.isEmpty
-            saturationScales = Self.perDegree(saturations.mapValues { $0 / 100 })
-            luminanceScales = Self.perDegree(luminances.mapValues { $0 / 100 })
+            saturationScales = Self.perDegree(saturations.mapValues { exaggerated($0) / 100 })
+            luminanceScales = Self.perDegree(luminances.mapValues { exaggerated($0) / 100 })
         }
 
         /// Selective Tone of the Light palette: the three channels are scaled by the gain of their mean (a colored pixel keeps its
@@ -236,6 +241,33 @@ public enum GradePreview {
             }
         }
 
+        /// The last results of a function that spreads a few numbers over the fine grids. Making those grids is nearly all a
+        /// plan costs, and the search of the grading optimizer makes thousands of plans that differ in one parameter at a time.
+        private struct GridMemo<Key: Hashable & Sendable, Value: Sendable>: Sendable {
+            private let values = OSAllocatedUnfairLock<[Key: Value]>(initialState: [:])
+
+            func value(for key: Key, make: () -> Value) -> Value {
+                if let known = values.withLock({ $0[key] }) { return known }
+                let made = make()
+                values.withLock {
+                    if $0.count >= 64 { $0.removeAll() }
+                    $0[key] = made
+                }
+                return made
+            }
+        }
+        private static let balancedMemo = GridMemo<Float, BalancedGrids>()
+        private static let masterMemo = GridMemo<SIMD2<Float>, [[Float]]>()
+        private typealias BalancedGrids = (tint: [[Float]], luminance: [[Float]])
+
+        private static func balancedGrids(_ balance: Float) -> BalancedGrids {
+            balancedMemo.value(for: balance) { (balanced(curveGrid, balance: balance), balanced(luminanceGrid, balance: balance)) }
+        }
+
+        private static func masterGrids(hue: Float, scale: Float) -> [[Float]] {
+            masterMemo.value(for: SIMD2(hue, scale)) { GradePreview.masterChannelGrids(hue: hue, scale: scale) }
+        }
+
         /// Balance leaves the sum of the three ranges alone and moves how they divide it: each range's share is
         /// read at a channel value shifted by Balance (in x^`balanceGamma`).
         static func balanced(_ grids: [[Float]], balance: Float) -> [[Float]] {
@@ -267,11 +299,14 @@ public enum GradePreview {
         /// The graded color of a pixel, as linear sRGB; `linear` and `lab` are the same color.
         public func applyLinear(linear input: SIMD3<Float>, lab inputLab: SIMD3<Float>) -> SIMD3<Float> {
             var linear = input
-            let lab = inputLab
+            // The hue turn and HSL rebuild the pixel from its OKLab color, so they need it as the steps before them left it.
+            let changedBeforeHue = !toneGrid.isEmpty || !contrastGrid.isEmpty
             if !toneGrid.isEmpty { linear = toned(linear) }
             if !contrastGrid.isEmpty { linear = contrasted(linear) }
-            if hasHueShift { linear = turnedHue(linear: linear, lab: lab) }
-            if hasHSLScale { linear = scaled(linear: linear, lab: lab) }
+            if hasHueShift { linear = turnedHue(linear: linear, lab: changedBeforeHue ? ColorMath.linearToOKLab(linear) : inputLab) }
+            if hasHSLScale {
+                linear = scaled(linear: linear, lab: changedBeforeHue || hasHueShift ? ColorMath.linearToOKLab(linear) : inputLab)
+            }
             if hasWheels {
                 var x = Self.multiply(GradePreview.toWide, linear)
                 var added = SIMD3<Float>.zero

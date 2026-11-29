@@ -53,8 +53,8 @@ struct ColorAnalyzeApp: App {
                 Button("Export Color Palette as Swatches (.ase)…") { delegate.model.presentExportPanel(.swatches) }
                 Button("Export Color Palette as PNG…") { delegate.model.presentExportPanel(.palettePNG) }
                 Button("Export DxO Color Grading Preset…") { delegate.model.presentExportPanel(.dxoPreset) }
-                Button("Export Graded Photo as TIFF…") { delegate.model.presentGradedPhotoPanel(.tiff) }
-                Button("Export Graded Photo as JPEG…") { delegate.model.presentGradedPhotoPanel(.jpeg) }
+                Button("Export Graded Photo As…") { delegate.model.requestGradedPhotoExport() }
+                    .disabled(delegate.model.image == nil)
             }
             CommandGroup(after: .toolbar) {
                 Divider()
@@ -62,7 +62,9 @@ struct ColorAnalyzeApp: App {
                     .keyboardShortcut("=", modifiers: .command)
                 Button("Zoom Out") { delegate.model.zoomOut() }
                     .keyboardShortcut("-", modifiers: .command)
-                Button(delegate.model.previewFocus ? "Show Color Panels" : "Focus Preview") { delegate.model.previewFocus.toggle() }
+                Button(delegate.model.workspaceLayout == .largeWheel ? "Standard Layout" : "Large Color Wheel") { delegate.model.toggleLayout(.largeWheel) }
+                    .keyboardShortcut("w", modifiers: [])
+                Button(delegate.model.previewFocus ? "Show Color Panels" : "Focus Preview") { delegate.model.toggleLayout(.previewFocus) }
                     .keyboardShortcut("p", modifiers: [.command, .option])
                 Button("Fit Photo") { delegate.model.fitPhoto() }
                     .keyboardShortcut("0", modifiers: .command)
@@ -87,6 +89,9 @@ struct ColorAnalyzeApp: App {
                     .keyboardShortcut("r")
                     .disabled(delegate.model.image == nil)
                 Divider()
+                Picker("Find Colors By", selection: Bindable(delegate.model).colorSelection) {
+                    ForEach(ColorSelection.allCases) { Text($0.title).tag($0) }
+                }
                 Picker("Subject Weighting", selection: Bindable(delegate.model).weighting) {
                     ForEach(Weighting.allCases) { Text($0.title).tag($0) }
                 }
@@ -97,6 +102,8 @@ struct ColorAnalyzeApp: App {
                 Toggle("Show Skin Tone Line", isOn: Bindable(delegate.model).showSkinTone)
                 Toggle("Show Pixel Scope", isOn: Bindable(delegate.model).showPixelScope)
                     .keyboardShortcut("v", modifiers: [])
+                Toggle("Pure Hue", isOn: Bindable(delegate.model).pureHue)
+                    .keyboardShortcut("h", modifiers: [])
                 Toggle("Protect Skin Tones", isOn: Bindable(delegate.model).protectSkin)
                 Toggle("Show Series Palette", isOn: Bindable(delegate.model).showSeriesReference)
                 Picker("Color Wheel", selection: Bindable(delegate.model).hueSpace) {
@@ -118,7 +125,7 @@ struct ColorAnalyzeApp: App {
                 Button("Toggle Preview of the Suggestion") { delegate.model.togglePreview() }
                     .keyboardShortcut("p", modifiers: [])
                 Button("Pin Current as Variant") { delegate.model.pinCurrentVariant() }
-                    .disabled(delegate.model.colorGrading == nil)
+                    .disabled(!delegate.model.hasGrading)
                 Toggle("Compare All Variants", isOn: Bindable(delegate.model).showVariantGrid)
                     .disabled(delegate.model.variants.isEmpty)
                 Button("Previous Variant") { delegate.model.stepVariant(-1) }
@@ -136,7 +143,7 @@ struct ColorAnalyzeApp: App {
                     .keyboardShortcut("4", modifiers: .option)
                 Picker("Preview Layout", selection: Bindable(delegate.model).previewLayout) {
                     Text("Divider").tag(AnalysisModel.PreviewLayout.split)
-                    Text("Below the Original").tag(AnalysisModel.PreviewLayout.stacked)
+                    Text("Two Photos (beside or below the Original)").tag(AnalysisModel.PreviewLayout.stacked)
                     Text("Full Pane (hold D for the Original)").tag(AnalysisModel.PreviewLayout.full)
                 }
                 Divider()
@@ -220,6 +227,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var photo: String?, graded: String?, report: String?, reference: String?
         var photoColors: Int?
         var photoAccents: Int?
+        var photoSelection: ColorSelection?
         var protectedNumbers: [Int] = []
         var sector: Double?
         var protectSkin: Bool?
@@ -268,6 +276,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             case "--colors": photoColors = choice(arg) { Int($0).flatMap { (3...12).contains($0) ? $0 : nil } }
             case "--accents": photoAccents = choice(arg) { Int($0).flatMap { (0...3).contains($0) ? $0 : nil } }
+            case "--selection": photoSelection = choice(arg) { ColorSelection(rawValue: $0.lowercased()) }
             case "--weighting": weighting = choice(arg) { Weighting(rawValue: $0.lowercased()) }
             case "--wheel": wheel = choice(arg) { HueSpace(rawValue: $0.lowercased()) }
             case "--export-report": report = value()
@@ -315,6 +324,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             model.withoutRemembering {
                 model.colorCount = 6
                 model.accentCount = 0
+                model.colorSelection = .distinctive
                 model.hueSpace = .rgb
                 model.harmonySector = 10
                 model.protectSkin = true
@@ -333,6 +343,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if let photoColors { model.withoutRemembering { model.colorCount = photoColors } }
         if let photoAccents { model.withoutRemembering { model.accentCount = photoAccents } }
+        if let photoSelection { model.withoutRemembering { model.colorSelection = photoSelection } }
         if let sector { model.withoutRemembering { model.harmonySector = sector } }
         if let protectSkin { model.withoutRemembering { model.protectSkin = protectSkin } }
         let openedPhoto = photo.flatMap { exists($0) ? $0 : nil }

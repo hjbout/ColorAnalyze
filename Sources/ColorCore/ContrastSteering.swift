@@ -150,7 +150,7 @@ public enum ContrastSteering {
             for plan in saturationPlans {
                 for tone in tonePlans {
                     var settings = tone.applied(to: candidate.settings)
-                    settings.hslSaturation = plan
+                    settings.hslSaturation.merge(plan) { byHand, _ in byHand }
                     let grade = GradePreview.Plan(settings)
                     let profile = ContrastProfile(lab: lab.map { grade.apply($0) })
                     var score = 0.0

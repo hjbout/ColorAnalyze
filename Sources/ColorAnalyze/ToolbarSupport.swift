@@ -70,6 +70,39 @@ struct ResettableSlider: NSViewRepresentable {
         context.coordinator.parent = self
         slider.onReset = { [binding = $value, resetValue] in binding.wrappedValue = resetValue }
         if slider.doubleValue != value { slider.doubleValue = value }
+        slider.isEnabled = context.environment.isEnabled
+    }
+}
+
+/// Two small triangles that lower or raise a value by one step, like a stepper laid on its side. Held down they repeat.
+struct SideStepper: View {
+    var canLower: Bool
+    var canRaise: Bool
+    var step: (Double) -> Void
+
+    private func button(_ symbol: String, _ delta: Double, enabled: Bool, label: String) -> some View {
+        Button {
+            step(delta)
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 7))
+                .frame(width: 15, height: 16)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .buttonRepeatBehavior(.enabled)
+        .disabled(!enabled)
+        .accessibilityLabel(label)
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            button("arrowtriangle.left.fill", -1, enabled: canLower, label: "Lower by 1")
+            Divider().frame(height: 10)
+            button("arrowtriangle.right.fill", 1, enabled: canRaise, label: "Raise by 1")
+        }
+        .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
+        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(.primary.opacity(0.12)))
     }
 }
 

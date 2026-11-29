@@ -1,8 +1,8 @@
 import Foundation
 
 /// Per channel of PhotoLab's HSL tool, how far its *Hue* handle should turn so the colors in that channel
-/// reach their targets. Only hue is suggested: how much saturation or luminance a color needs is a matter of
-/// taste that cannot be read from the photo, and the scale of those fields would be a guess.
+/// reach their targets. Saturation follows only what the user asks for: how much of it a color needs is a matter of
+/// taste that cannot be read from the photo.
 public enum HSLSuggestion {
     public struct Input: Sendable {
         /// 1-based number of the color in the list.
@@ -20,6 +20,24 @@ public enum HSLSuggestion {
             self.color = color
             self.share = share
             self.hueShift = hueShift
+            self.holds = holds
+        }
+    }
+
+    /// What a color asks of the Saturation of its channel.
+    public struct SaturationInput: Sendable {
+        public var color: SRGBColor
+        /// Share of the photo (0...1); colors that cover more count more.
+        public var share: Double
+        /// HSL Saturation (-100...100) the color should get, which scales its OKLab chroma by 1 + this / 100; nil = none asked.
+        public var saturation: Double?
+        /// A color that must stay as it is: its whole channel is left alone.
+        public var holds: Bool
+
+        public init(color: SRGBColor, share: Double, saturation: Double?, holds: Bool = false) {
+            self.color = color
+            self.share = share
+            self.saturation = saturation
             self.holds = holds
         }
     }
@@ -53,6 +71,24 @@ public enum HSLSuggestion {
         let held = heldChannels(in: inputs)
         let wanted = Set(inputs.filter { abs($0.hueShift ?? 0) >= minimumShift }.map { DxOMapping.channel(for: $0.color) })
         return DxOChannel.allCases.filter { $0 != .neutral && held.contains($0) && wanted.contains($0) }
+    }
+
+    /// HSL Saturation per channel: the share-weighted mean of what its colors ask for, in whole steps as PhotoLab has them.
+    /// Colors that ask nothing do not count: the slider of a color is a choice, staying as it is merely the default.
+    public static func saturations(from inputs: [SaturationInput]) -> [DxOChannel: Double] {
+        let held = Set(inputs.filter(\.holds).map { DxOMapping.channel(for: $0.color) })
+        var groups: [DxOChannel: [(share: Double, saturation: Double)]] = [:]
+        for input in inputs {
+            guard let saturation = input.saturation else { continue }
+            let channel = DxOMapping.channel(for: input.color)
+            guard channel != .neutral, !held.contains(channel) else { continue }
+            groups[channel, default: []].append((max(input.share, 1e-4), saturation))
+        }
+        return groups.compactMapValues { members in
+            let weight = members.reduce(0) { $0 + $1.share }
+            let mean = (members.reduce(0) { $0 + $1.share * $1.saturation } / weight).rounded()
+            return mean == 0 ? nil : min(100, max(-100, mean))
+        }
     }
 
     /// One entry per channel with something to do, in the order of the HSL tool (red … magenta).

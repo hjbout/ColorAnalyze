@@ -3,7 +3,7 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-/// Applies the suggested grading to a photo at its full resolution and writes it as a 16-bit TIFF or a JPEG.
+/// Applies the suggested grading to a photo at its full resolution and writes it as a 16-bit TIFF, or as a JPEG, HEIC or AVIF.
 public enum GradedPhotoExport {
     public enum ExportError: LocalizedError {
         case unreadable(URL)
@@ -22,11 +22,73 @@ public enum GradedPhotoExport {
     /// Rows per strip: bounds the memory of the floating-point buffers, whatever the size of the photo.
     private static let stripRows = 256
 
-    public enum Format: Sendable {
-        case tiff, jpeg
+    public enum Format: String, Sendable, CaseIterable, Identifiable {
+        case tiff, jpeg, heic, avif
+        public var id: Self { self }
 
-        public var type: UTType { self == .tiff ? .tiff : .jpeg }
-        public var fileExtension: String { self == .tiff ? "tiff" : "jpg" }
+        public var type: UTType {
+            switch self {
+            case .tiff: .tiff
+            case .jpeg: .jpeg
+            case .heic: .heic
+            case .avif: UTType("public.avif")!
+            }
+        }
+
+        public var fileExtension: String {
+            switch self {
+            case .tiff: "tiff"
+            case .jpeg: "jpg"
+            case .heic: "heic"
+            case .avif: "avif"
+            }
+        }
+
+        public var displayName: String {
+            switch self {
+            case .tiff: "TIFF"
+            case .jpeg: "JPEG"
+            case .heic: "HEIC"
+            case .avif: "AVIF"
+            }
+        }
+
+        /// Whether the format's quality is set by a 0–100 slider (the lossy formats) or it is always lossless (TIFF).
+        public var isLossy: Bool { self != .tiff }
+
+        /// "a" or "an", for the spoken name ("a JPEG", "an AVIF").
+        public var article: String { self == .avif ? "an" : "a" }
+    }
+
+    /// How TIFF pixels are packed: LZW and ZIP are both lossless; LZW is the most widely compatible, ZIP usually compresses
+    /// photographic detail a little tighter.
+    public enum TIFFCompression: Int, Sendable, CaseIterable, Identifiable {
+        case none = 1, lzw = 5, zip = 8
+        public var id: Self { self }
+
+        public var displayName: String {
+            switch self {
+            case .none: "None"
+            case .lzw: "LZW"
+            case .zip: "ZIP"
+            }
+        }
+    }
+
+    /// The format-specific settings a dialog lets the user choose before exporting.
+    public struct Options: Sendable {
+        /// 0–1, for the lossy formats (JPEG, HEIC, AVIF); ignored for TIFF.
+        public var quality: Double = 0.95
+        /// JPEG only: encodes the scan progressively (loads coarse-to-fine) instead of baseline.
+        public var jpegProgressive = false
+        /// TIFF only.
+        public var tiffCompression: TIFFCompression = .lzw
+
+        public init(quality: Double = 0.95, jpegProgressive: Bool = false, tiffCompression: TIFFCompression = .lzw) {
+            self.quality = quality
+            self.jpegProgressive = jpegProgressive
+            self.tiffCompression = tiffCompression
+        }
     }
 
     /// A photo at its own size, oriented, as ImageIO decodes it (RAW included), with the metadata of the file.
@@ -99,7 +161,7 @@ public enum GradedPhotoExport {
 
     /// The metadata of the original for the graded file: pixels are already upright and the size and
     /// encoding belong to the new file, so those keys go and the orientation becomes 1.
-    static func metadata(from original: [CFString: Any], format: Format) -> [CFString: Any] {
+    static func metadata(from original: [CFString: Any], format: Format, options: Options) -> [CFString: Any] {
         var out = original
         for key in [kCGImagePropertyPixelWidth, kCGImagePropertyPixelHeight, kCGImagePropertyDepth, kCGImagePropertyColorModel,
                     kCGImagePropertyProfileName, kCGImagePropertyHasAlpha, kCGImagePropertyJFIFDictionary,
@@ -108,8 +170,11 @@ public enum GradedPhotoExport {
         out[kCGImagePropertyOrientation] = 1
         var tiff = out[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
         tiff[kCGImagePropertyTIFFOrientation] = 1
-        tiff[kCGImagePropertyTIFFCompression] = format == .tiff ? 5 : nil
+        tiff[kCGImagePropertyTIFFCompression] = format == .tiff ? options.tiffCompression.rawValue : nil
         out[kCGImagePropertyTIFFDictionary] = tiff
+        if format == .jpeg {
+            out[kCGImagePropertyJFIFDictionary] = [kCGImagePropertyJFIFIsProgressive: options.jpegProgressive]
+        }
         if var exif = out[kCGImagePropertyExifDictionary] as? [CFString: Any] {
             exif[kCGImagePropertyExifPixelXDimension] = nil
             exif[kCGImagePropertyExifPixelYDimension] = nil
@@ -118,16 +183,27 @@ public enum GradedPhotoExport {
         return out
     }
 
-    /// Reads the photo at `url`, grades it and writes it to `destination` (TIFF: 16 bits, LZW; JPEG: quality 0.95),
-    /// in the photo's own color space and with its metadata.
-    public static func write(photo url: URL, settings: GradePreviewSettings, format: Format = .tiff, to destination: URL) throws {
+    /// Reads the photo at `url`, grades it and writes it to `destination` (TIFF: 16 bits, losslessly; JPEG, HEIC and AVIF:
+    /// lossy, at `options.quality`), in the photo's own color space and with its metadata.
+    public static func write(photo url: URL, settings: GradePreviewSettings, format: Format = .tiff, options: Options = .init(),
+                              to destination: URL) throws {
         let photo = try loadFullResolution(url: url)
         guard let graded = render(photo.image, settings: settings) else { throw ExportError.renderFailed }
         guard let target = CGImageDestinationCreateWithURL(destination as CFURL, format.type.identifier as CFString, 1, nil)
         else { throw ExportError.writeFailed(destination) }
-        var properties = metadata(from: photo.properties, format: format)
-        if format == .jpeg { properties[kCGImageDestinationLossyCompressionQuality] = 0.95 }
-        CGImageDestinationAddImage(target, graded, properties as CFDictionary)
+        var properties = metadata(from: photo.properties, format: format, options: options)
+        if format.isLossy { properties[kCGImageDestinationLossyCompressionQuality] = options.quality }
+        // A 16-bit source makes ImageIO write 10-bit HEIC/AVIF, which many apps (PhotoLab among them) cannot read;
+        // the lossy formats get the plain 8-bit RGB that Apple's own exports use.
+        var output = graded
+        if format == .heic || format == .avif, let space = graded.colorSpace,
+           let context = CGContext(data: nil, width: graded.width, height: graded.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                   space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) {
+            context.interpolationQuality = .none
+            context.draw(graded, in: CGRect(x: 0, y: 0, width: graded.width, height: graded.height))
+            if let eight = context.makeImage() { output = eight }
+        }
+        CGImageDestinationAddImage(target, output, properties as CFDictionary)
         guard CGImageDestinationFinalize(target) else { throw ExportError.writeFailed(destination) }
     }
 }

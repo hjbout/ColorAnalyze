@@ -18,6 +18,8 @@ struct PaneEventCatcher: NSViewRepresentable {
     var onArrow: (Int, Int) -> Bool
     /// The left mouse button goes down (true) or up (false) over the pane. The event always continues to the views below.
     var onPress: ((Bool) -> Void)?
+    /// The pointer moves over the pane (its location, top-left origin) or leaves it (nil). Never blocks other views.
+    var onHover: ((CGPoint?) -> Void)?
 
     func makeNSView(context: Context) -> CatcherView { CatcherView() }
 
@@ -26,6 +28,7 @@ struct PaneEventCatcher: NSViewRepresentable {
         view.onMagnify = onMagnify
         view.onArrow = onArrow
         view.onPress = onPress
+        view.onHover = onHover
     }
 
     final class CatcherView: NSView {
@@ -33,12 +36,31 @@ struct PaneEventCatcher: NSViewRepresentable {
         var onMagnify: ((CGFloat, CGPoint) -> Bool)?
         var onArrow: ((Int, Int) -> Bool)?
         var onPress: ((Bool) -> Void)?
+        var onHover: ((CGPoint?) -> Void)?
         private var monitor: Any?
         private var pressMonitor: Any?
         private var pressing = false
 
         /// Never takes mouse events itself.
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        // A tracking area reports the pointer to this view even though it never takes mouse clicks,
+        // so the photo, markers and divider above keep their drags.
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            trackingAreas.forEach(removeTrackingArea)
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                           owner: self, userInfo: nil))
+        }
+
+        override func mouseMoved(with event: NSEvent) { reportHover(event) }
+        override func mouseEntered(with event: NSEvent) { reportHover(event) }
+        override func mouseExited(with event: NSEvent) { onHover?(nil) }
+
+        private func reportHover(_ event: NSEvent) {
+            let p = convert(event.locationInWindow, from: nil)
+            onHover?(bounds.contains(p) ? CGPoint(x: p.x, y: isFlipped ? p.y : bounds.height - p.y) : nil)
+        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
