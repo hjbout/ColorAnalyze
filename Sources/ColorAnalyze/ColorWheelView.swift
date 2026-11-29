@@ -1045,7 +1045,7 @@ struct ColorWheelView: View {
                             model.shownMaskID = need.id
                         }
                         .controlSize(.small)
-                        .help("Shows the mask on the photo: the color itself stays clear, red is what the mask must keep out, the lines are where to put the mask.")
+                        .help("Shows the mask on the photo: the color itself stays clear, red is what the mask must keep out, the lines are where to put the mask. A graduated filter also gets a yellow wash on the side it works on, from 100% to 0%.")
                     }
                     if let advice = model.maskAdvice[need.id] {
                         Text(maskText(advice, channel: need.channel))

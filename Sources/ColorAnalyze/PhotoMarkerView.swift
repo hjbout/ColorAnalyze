@@ -612,8 +612,8 @@ private struct LayoutIcon: View {
     }
 }
 
-/// Where to put the suggested PhotoLab mask over the photo: the three lines of a graduated filter (full, middle, gone) or
-/// the circle of a Control Point.
+/// Where to put the suggested PhotoLab mask over the photo: a graduated filter as a wash over the side it works on and its
+/// three lines (full, middle, gone), or the circle of a Control Point.
 private struct MaskGuide: View {
     let kind: LocalMaskAdvice.Kind
 
@@ -634,9 +634,17 @@ private struct MaskGuide: View {
                 func line(through p: CGPoint) -> Path {
                     Path { $0.move(to: CGPoint(x: p.x - across.x, y: p.y - across.y)); $0.addLine(to: CGPoint(x: p.x + across.x, y: p.y + across.y)) }
                 }
+                // The wash shows which side the filter works on: the shading keeps its end colors beyond both lines.
+                context.fill(Path(CGRect(origin: .zero, size: size)),
+                             with: .linearGradient(Gradient(colors: [.yellow.opacity(0.28), .yellow.opacity(0)]),
+                                                   startPoint: s, endPoint: e))
                 stroke(line(through: s), width: 2.5)
                 stroke(line(through: CGPoint(x: (s.x + e.x) / 2, y: (s.y + e.y) / 2)), width: 1.5, dash: [6, 4])
                 stroke(line(through: e), width: 1.5)
+                // Each label sits on the outer side of its line, so they stay apart however narrow the transition is.
+                let normal = CGVector(dx: dx / length, dy: dy / length)
+                label("100%", on: s, along: across, toward: CGVector(dx: -normal.dx, dy: -normal.dy), in: size, context: context)
+                label("0%", on: e, along: across, toward: normal, in: size, context: context)
             case let .controlPoint(center, radius):
                 let c = point(center), r = radius * max(size.width, size.height)
                 stroke(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), width: 2)
@@ -647,5 +655,32 @@ private struct MaskGuide: View {
                 break
             }
         }
+    }
+    /// A tag beside the line through `p`, near the right (or lower) end of the part of the line inside the photo.
+    private func label(_ string: String, on p: CGPoint, along: CGPoint, toward side: CGVector, in size: CGSize,
+                       context: GraphicsContext) {
+        let reach = max(0.001, hypot(along.x, along.y))
+        var ux = along.x / reach, uy = along.y / reach
+        if ux < -0.001 || (abs(ux) <= 0.001 && uy < 0) { ux = -ux; uy = -uy }
+        // The stretch of p + t·u that lies inside the photo.
+        var low = -CGFloat.infinity, high = CGFloat.infinity
+        for (origin, direction, limit) in [(p.x, ux, size.width), (p.y, uy, size.height)] where abs(direction) > 0.001 {
+            let a = -origin / direction, b = (limit - origin) / direction
+            low = max(low, min(a, b))
+            high = min(high, max(a, b))
+        }
+        guard low <= high else { return }
+        let t = low + (high - low) * 0.86
+        let text = context.resolve(Text(string).font(.caption.weight(.semibold)).foregroundStyle(.white))
+        let measured = text.measure(in: size)
+        let box = CGSize(width: measured.width + 10, height: measured.height + 4)
+        // Far enough from the line that the box clears it at any angle.
+        let offset = abs(side.dx) * box.width / 2 + abs(side.dy) * box.height / 2 + 4
+        // A line along the photo's edge has no room outside it: keep the tag inside the photo.
+        let x = min(max(p.x + t * ux + side.dx * offset, box.width / 2), size.width - box.width / 2)
+        let y = min(max(p.y + t * uy + side.dy * offset, box.height / 2), size.height - box.height / 2)
+        let frame = CGRect(x: x - box.width / 2, y: y - box.height / 2, width: box.width, height: box.height)
+        context.fill(Path(roundedRect: frame, cornerRadius: 4), with: .color(.black.opacity(0.65)))
+        context.draw(text, at: CGPoint(x: x, y: y))
     }
 }
