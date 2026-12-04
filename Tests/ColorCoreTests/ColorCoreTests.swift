@@ -3191,3 +3191,22 @@ import Testing
         #expect(weights.conflict[20...].allSatisfy { $0 == 0 })
     }
 }
+
+@Suite struct PastedPhotoTests {
+    @Test func aPictureInMemoryLoadsAndExportsWithoutAFile() throws {
+        let context = try #require(CGContext(data: nil, width: 40, height: 30, bitsPerComponent: 8, bytesPerRow: 0,
+                                             space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                             bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        let encoded = NSMutableData()
+        let target = try #require(CGImageDestinationCreateWithData(encoded, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(target, try #require(context.makeImage()), nil)
+        #expect(CGImageDestinationFinalize(target))
+
+        let photo = try ImageLoader.load(data: encoded as Data, name: "Pasted photo")
+        #expect(photo.fileURL == nil)
+        #expect(photo.url.lastPathComponent == "Pasted photo")
+        #expect(!FileManager.default.fileExists(atPath: photo.url.path))
+        let full = try GradedPhotoExport.loadFullResolution(url: photo.url, data: photo.data)
+        #expect(full.image.width == 40 && full.image.height == 30)
+    }
+}

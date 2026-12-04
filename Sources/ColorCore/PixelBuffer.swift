@@ -79,6 +79,11 @@ public struct LoadedImage: @unchecked Sendable {
     public let analysis: PixelBuffer
     /// Larger buffer for marker sampling.
     public let sampling: PixelBuffer
+    /// The encoded picture of a photo that only exists in memory (pasted); `url` then only names it.
+    public var data: Data? = nil
+
+    /// The file the photo was read from; nil for a pasted one.
+    public var fileURL: URL? { data == nil ? url : nil }
 }
 
 public enum ImageLoaderError: LocalizedError {
@@ -98,9 +103,20 @@ public enum ImageLoader {
 
     /// Decodes JPEG/PNG/TIFF/HEIC and camera RAW (via ImageIO), applying EXIF orientation.
     public static func load(url: URL) throws -> LoadedImage {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
-            throw ImageLoaderError.unreadable(url)
-        }
+        try load(CGImageSourceCreateWithURL(url as CFURL, nil), url: url)
+    }
+
+    /// Decodes a picture held in memory. Nothing is read from or written to disk; the URL made up for it is unique,
+    /// cannot exist, and ends in `name`.
+    public static func load(data: Data, name: String) throws -> LoadedImage {
+        let url = URL(fileURLWithPath: "/dev/null/\(UUID().uuidString)/\(name)", isDirectory: false)
+        var image = try load(CGImageSourceCreateWithData(data as CFData, nil), url: url)
+        image.data = data
+        return image
+    }
+
+    private static func load(_ source: CGImageSource?, url: URL) throws -> LoadedImage {
+        guard let source else { throw ImageLoaderError.unreadable(url) }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,

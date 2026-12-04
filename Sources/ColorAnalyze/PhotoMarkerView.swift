@@ -488,7 +488,7 @@ struct PhotoMarkerView: View {
             Image(systemName: "photo.on.rectangle.angled")
                 .font(.system(size: 48))
                 .foregroundStyle(.secondary)
-            Text("Drop a photo here or press ⌘O")
+            Text("Drop a photo here, paste one (⌘V) or press ⌘O")
                 .font(.title3)
                 .foregroundStyle(.secondary)
             Button("Open Photo…") { model.presentOpenPanel() }

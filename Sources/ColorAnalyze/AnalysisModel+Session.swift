@@ -30,8 +30,11 @@ extension AnalysisModel {
 
     /// Writes the session as JSON next to the photo.
     func saveSession() {
-        guard let image, let session = makeSession() else { return }
-        let sidecar = Session.sidecarURL(for: image.url)
+        guard let url = image?.fileURL, let session = makeSession() else {
+            if image != nil { showNotice("A pasted photo has no file, so there is no session to save") }
+            return
+        }
+        let sidecar = Session.sidecarURL(for: url)
         do {
             try session.write(to: sidecar)
             isDirty = false
@@ -215,18 +218,18 @@ extension AnalysisModel {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [format.type]
         panel.nameFieldStringValue = image.url.deletingPathExtension().lastPathComponent + " – graded." + format.fileExtension
-        panel.directoryURL = image.url.deletingLastPathComponent()
+        panel.directoryURL = image.fileURL?.deletingLastPathComponent()
         panel.message = "Save the graded photo as \(format.article) \(format.isLossy ? "" : "16-bit ")\(format.displayName)"
             + (format.isLossy ? ", quality \(Int((options.quality * 100).rounded()))" : "")
             + ", in the color space of the original and with its metadata."
             + (previewAmount == 1 ? "" : " The preview amount ×\(previewAmount.formatted()) is applied.")
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        let source = image.url, graded = settings
+        let source = image.url, data = image.data, graded = settings
         showNotice("Rendering \(url.lastPathComponent)…")
         Task {
             do {
                 try await Task.detached(priority: .userInitiated) {
-                    try GradedPhotoExport.write(photo: source, settings: graded, format: format, options: options, to: url)
+                    try GradedPhotoExport.write(photo: source, data: data, settings: graded, format: format, options: options, to: url)
                 }.value
                 showNotice("Exported \(url.lastPathComponent)")
             } catch {
@@ -241,7 +244,7 @@ extension AnalysisModel {
         panel.allowedContentTypes = [format.contentType]
         panel.nameFieldStringValue = image.url.deletingPathExtension().lastPathComponent + format.fileNameSuffix + "." + format.fileExtension
         panel.directoryURL = (format == .dxoPreset ? DxOLocations.colorGradingPresetsFolder() : nil)
-            ?? image.url.deletingLastPathComponent()
+            ?? image.fileURL?.deletingLastPathComponent()
         panel.message = format.panelMessage
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {

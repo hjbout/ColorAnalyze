@@ -27,21 +27,22 @@ struct ColorAnalyzeApp: App {
                 }
                 Divider()
                 Button("Show Photo in Finder") {
-                    if let url = delegate.model.image?.url { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                    if let url = delegate.model.image?.fileURL { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                 }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
-                .disabled(delegate.model.image == nil)
+                .disabled(delegate.model.image?.fileURL == nil)
                 Divider()
                 Button("Previous Photo in Folder") { delegate.model.stepPhoto(-1) }
                     .keyboardShortcut("[")
-                    .disabled(delegate.model.image == nil || delegate.model.isAnalyzing)
+                    .disabled(delegate.model.image?.fileURL == nil || delegate.model.isAnalyzing)
                 Button("Next Photo in Folder") { delegate.model.stepPhoto(1) }
                     .keyboardShortcut("]")
-                    .disabled(delegate.model.image == nil || delegate.model.isAnalyzing)
+                    .disabled(delegate.model.image?.fileURL == nil || delegate.model.isAnalyzing)
             }
             CommandGroup(replacing: .saveItem) {
                 Button("Save Session") { delegate.model.saveSession() }
                     .keyboardShortcut("s")
+                    .disabled(delegate.model.image != nil && delegate.model.image?.fileURL == nil)
                 Button("Export Report as PNG…") { delegate.model.presentExportPanel(.reportPNG) }
                     .keyboardShortcut("e", modifiers: [.command, .shift])
                 Button("Export Color List as CSV…") { delegate.model.presentExportPanel(.colorsCSV) }
@@ -197,7 +198,7 @@ struct SeriesCommands: Commands {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     let model = AnalysisModel()
     let series = SeriesModel()
 
@@ -433,9 +434,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Edit ▸ Paste (⌘V). A text field with the focus comes earlier in the responder chain and keeps its own paste.
+    @objc func paste(_ sender: Any?) {
+        model.pastePhoto()
+    }
+
     /// Finder "Open With" and drops on the Dock icon.
     func application(_ application: NSApplication, open urls: [URL]) {
         if let url = urls.first { model.open(url) }
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        menuItem.action != #selector(paste(_:)) || AnalysisModel.canPastePhoto()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }

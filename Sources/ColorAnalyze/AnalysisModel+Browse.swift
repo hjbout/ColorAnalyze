@@ -7,7 +7,7 @@ extension AnalysisModel {
 
     /// The photos next to the open one, in Finder order, and the position of the open one among them.
     private func folderPosition() -> (photos: [URL], index: Int)? {
-        guard let url = image?.url else { return nil }
+        guard let url = image?.fileURL else { return nil }
         let photos = ImageFolder.images(in: url.deletingLastPathComponent())
         guard let index = photos.firstIndex(where: { $0.standardizedFileURL == url.standardizedFileURL }) else { return nil }
         return (photos, index)

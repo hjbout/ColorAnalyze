@@ -633,14 +633,21 @@ final class AnalysisModel {
     /// The returned task finishes when loading, analysis and restore are done.
     @discardableResult
     func open(_ url: URL, graded: URL? = nil, weighting weightingOverride: Weighting? = nil) -> Task<Void, Never> {
+        open(graded: graded, weighting: weightingOverride) { try ImageLoader.load(url: url) }
+    }
+
+    /// Shows the photo that `load` reads. One without a file has no saved session and does not go into the recents.
+    @discardableResult
+    func open(graded: URL? = nil, weighting weightingOverride: Weighting? = nil,
+              load: @escaping @Sendable () throws -> LoadedImage) -> Task<Void, Never> {
         isAnalyzing = true
         return Task {
             do {
                 let loaded = try await Task.detached(priority: .userInitiated) {
-                    try ImageLoader.load(url: url)
+                    try load()
                 }.value
                 image = loaded
-                noteRecent(url)
+                if let url = loaded.fileURL { noteRecent(url) }
                 undoManager?.removeAllActions(withTarget: self)
                 afterImage = nil
                 intention = ""
@@ -670,10 +677,10 @@ final class AnalysisModel {
                 gradingAmount = 1   // every new photo starts with the grading as found
                 // Every new photo starts on the Harmony tab, whatever tab was open before.
                 UserDefaults.standard.set(PaneTab.harmony.rawValue, forKey: PaneTab.storageKey)
-                NSDocumentController.shared.noteNewRecentDocumentURL(url)
+                if let url = loaded.fileURL { NSDocumentController.shared.noteNewRecentDocumentURL(url) }
                 if showSaliency { refreshSaliencyOverlay() }
                 if showForeground { refreshForegroundOverlay() }
-                if let session = savedSession(for: url) {
+                if let url = loaded.fileURL, let session = savedSession(for: url) {
                     await restore(session, photo: url, graded: graded)
                     if let weightingOverride, weightingOverride != weighting {
                         setWeighting(weightingOverride)

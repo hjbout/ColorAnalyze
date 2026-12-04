@@ -97,8 +97,10 @@ public enum GradedPhotoExport {
         public let properties: [CFString: Any]
     }
 
-    public static func loadFullResolution(url: URL) throws -> FullPhoto {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { throw ExportError.unreadable(url) }
+    /// `data`, when given, is the photo itself (a pasted one) and `url` only names it.
+    public static func loadFullResolution(url: URL, data: Data? = nil) throws -> FullPhoto {
+        let opened = data.map { CGImageSourceCreateWithData($0 as CFData, nil) } ?? CGImageSourceCreateWithURL(url as CFURL, nil)
+        guard let source = opened else { throw ExportError.unreadable(url) }
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:]
         let width = properties[kCGImagePropertyPixelWidth] as? Int ?? 0
         let height = properties[kCGImagePropertyPixelHeight] as? Int ?? 0
@@ -185,9 +187,9 @@ public enum GradedPhotoExport {
 
     /// Reads the photo at `url`, grades it and writes it to `destination` (TIFF: 16 bits, losslessly; JPEG, HEIC and AVIF:
     /// lossy, at `options.quality`), in the photo's own color space and with its metadata.
-    public static func write(photo url: URL, settings: GradePreviewSettings, format: Format = .tiff, options: Options = .init(),
+    public static func write(photo url: URL, data: Data? = nil, settings: GradePreviewSettings, format: Format = .tiff, options: Options = .init(),
                               to destination: URL) throws {
-        let photo = try loadFullResolution(url: url)
+        let photo = try loadFullResolution(url: url, data: data)
         guard let graded = render(photo.image, settings: settings) else { throw ExportError.renderFailed }
         guard let target = CGImageDestinationCreateWithURL(destination as CFURL, format.type.identifier as CFString, 1, nil)
         else { throw ExportError.writeFailed(destination) }

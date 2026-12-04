@@ -10,6 +10,8 @@ macOS app that finds the dominant colors in a photo as a starting point for colo
 
 New here? Start with the [tutorial](docs/TUTORIAL.md) (Dutch, with a sample photo).
 
+**Pasting a photo**: besides opening or dropping a file, **Edit ▸ Paste** (⌘V) opens the picture on the clipboard. A photo copied in the Finder is opened from where it is; copied image data (a screenshot, a picture from a browser) is only held in memory and shown as *Pasted photo*: no file is written, so there is no saved session, no entry in the recents and no previous or next photo. Exports, the graded photo included, work as usual. In a text field ⌘V pastes text as usual.
+
 ## Series consistency
 
 For a set of photos that should look like one series (a shoot, a portfolio, a wedding): **Series** in the toolbar, **Series ▸ Show Series Window** (⇧⌘S) or **Series ▸ Analyze Series…** (⌥⌘O) opens a second window; add photos with **Add Photos** or drop them on it. **A whole folder** works too: **Series ▸ Analyze Folder…** (⌥⇧⌘O), a folder chosen in *Add Photos*, or a folder dropped on the window adds every photo directly in it (JPEG, PNG, HEIC, TIFF and camera RAW; sidecars such as `.dop` and `.xmp`, hidden files and subfolders are skipped), sorted like in Finder (IMG_2 before IMG_10). Command line: `--series /path/to/folder`. A big RAW folder takes a while: RAW decoding is the slow part, and the window shows the progress. Each photo is analyzed like in the main window (3–10 colors, optional subject weighting), then:

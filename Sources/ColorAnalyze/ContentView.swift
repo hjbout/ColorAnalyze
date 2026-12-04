@@ -80,7 +80,7 @@ struct ContentView: View {
         }
         .onChange(of: model.colorGrading != nil, initial: true) { _, hasGrading in model.hasGrading = hasGrading }
         .onChange(of: undoManager) { model.undoManager = undoManager }
-        .navigationTitle(model.image.map { $0.url.lastPathComponent + (model.isDirty ? " — Edited" : "") } ?? "ColorAnalyze")
+        .navigationTitle(model.image.map { $0.url.lastPathComponent + (model.isDirty && $0.fileURL != nil ? " — Edited" : "") } ?? "ColorAnalyze")
         .overlay {
             if model.isAnalyzing {
                 ProgressView("Analyzing…")
@@ -117,7 +117,7 @@ struct ContentView: View {
                 } label: {
                     Label("Previous Photo", systemImage: "chevron.left")
                 }
-                .disabled(model.image == nil || model.isAnalyzing)
+                .disabled(model.image?.fileURL == nil || model.isAnalyzing)
                 .help("Previous photo in the folder (⌘[). Unsaved changes are not saved.")
 
                 Button {
@@ -125,7 +125,7 @@ struct ContentView: View {
                 } label: {
                     Label("Next Photo", systemImage: "chevron.right")
                 }
-                .disabled(model.image == nil || model.isAnalyzing)
+                .disabled(model.image?.fileURL == nil || model.isAnalyzing)
                 .help("Next photo in the folder (⌘]). Unsaved changes are not saved.")
 
                 Button {
@@ -133,7 +133,7 @@ struct ContentView: View {
                 } label: {
                     Label("Save Session", systemImage: "square.and.arrow.down")
                 }
-                .disabled(model.image == nil)
+                .disabled(model.image?.fileURL == nil)
                 .help("Save markers and settings next to the photo (⌘S)")
 
                 Menu {
