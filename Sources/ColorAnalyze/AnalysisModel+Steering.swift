@@ -23,7 +23,7 @@ extension AnalysisModel {
         let aims = contrastAims
         guard steerByIntention, !aims.isEmpty, let image else { return nil }
         var hasher = Hasher()
-        hasher.combine(ObjectIdentifier(image.display))
+        hasher.combine(image.version)
         hasher.combine(markersKey)
         hasher.combine(harmonyChoice?.rawValue)
         hasher.combine(harmonyRotationOverride)

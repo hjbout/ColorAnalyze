@@ -17,6 +17,14 @@ public struct PixelBuffer: Sendable {
         self.lab = linear.map(ColorMath.linearToOKLab)
     }
 
+    /// For pixels whose OKLab values were made along with them.
+    init(width: Int, height: Int, linear: [SIMD3<Float>], lab: [SIMD3<Float>]) {
+        self.width = width
+        self.height = height
+        self.linear = linear
+        self.lab = lab
+    }
+
     /// Draws `image` into a floating-point context in extended linear sRGB no larger than `maxDimension`.
     /// Tagged profiles (Display P3, Adobe RGB, …) are converted by ColorSync without clipping, so
     /// colors outside the sRGB gamut end up as linear values below 0 or above 1.
@@ -72,13 +80,39 @@ public struct PixelBuffer: Sendable {
 
 /// A decoded photo plus the buffers used for analysis.
 public struct LoadedImage: @unchecked Sendable {
+    /// Different for every load, so a file that was exported again counts as another photo although its URL is the same.
+    public private(set) var id = UUID()
     public let url: URL
     /// Oriented, sRGB-managed preview used for display.
-    public let display: CGImage
+    public private(set) var display: CGImage
     /// Small buffer for clustering and coverage.
-    public let analysis: PixelBuffer
+    public private(set) var analysis: PixelBuffer
     /// Larger buffer for marker sampling.
-    public let sampling: PixelBuffer
+    public private(set) var sampling: PixelBuffer
+    /// The encoded picture of a photo that only exists in memory (pasted); `url` then only names it.
+    public var data: Data? = nil
+
+    /// The file the photo was read from; nil for a pasted one.
+    public var fileURL: URL? { data == nil ? url : nil }
+
+    /// The white balance set by hand that `display`, `analysis` and `sampling` have; neutral for the photo as it was read.
+    public private(set) var whiteBalance = WhiteBalanceAdjustment()
+
+    /// Stands for the photo and its white balance: what is measured from the pixels stays valid while this is the same.
+    public struct Version: Hashable, Sendable {
+        var id: UUID
+        var whiteBalance: WhiteBalanceAdjustment
+    }
+    public var version: Version { Version(id: id, whiteBalance: whiteBalance) }
+
+    func replacing(display: CGImage, analysis: PixelBuffer, sampling: PixelBuffer, whiteBalance: WhiteBalanceAdjustment) -> LoadedImage {
+        var copy = self
+        copy.display = display
+        copy.analysis = analysis
+        copy.sampling = sampling
+        copy.whiteBalance = whiteBalance
+        return copy
+    }
 }
 
 public enum ImageLoaderError: LocalizedError {
@@ -98,9 +132,20 @@ public enum ImageLoader {
 
     /// Decodes JPEG/PNG/TIFF/HEIC and camera RAW (via ImageIO), applying EXIF orientation.
     public static func load(url: URL) throws -> LoadedImage {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
-            throw ImageLoaderError.unreadable(url)
-        }
+        try load(CGImageSourceCreateWithURL(url as CFURL, nil), url: url)
+    }
+
+    /// Decodes a picture held in memory. Nothing is read from or written to disk; the URL made up for it is unique,
+    /// cannot exist, and ends in `name`.
+    public static func load(data: Data, name: String) throws -> LoadedImage {
+        let url = URL(fileURLWithPath: "/dev/null/\(UUID().uuidString)/\(name)", isDirectory: false)
+        var image = try load(CGImageSourceCreateWithData(data as CFData, nil), url: url)
+        image.data = data
+        return image
+    }
+
+    private static func load(_ source: CGImageSource?, url: URL) throws -> LoadedImage {
+        guard let source else { throw ImageLoaderError.unreadable(url) }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,

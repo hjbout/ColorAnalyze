@@ -60,6 +60,11 @@ struct PhotoMarkerView: View {
                     }
 
                     sampleAid(rect: rect)
+                    if let spot = model.balance.greySpot {
+                        GreySpot()
+                            .position(x: rect.minX + spot.x * rect.width, y: rect.minY + spot.y * rect.height)
+                    }
+                    if model.isPickingGrey { greyPicker(rect: rect) }
                 }
                 .coordinateSpace(.named("photoPane"))
                 .frame(width: pane.width, height: pane.height)
@@ -88,6 +93,12 @@ struct PhotoMarkerView: View {
                         let moved = model.nudgeSelectedMarker(dx: dx, dy: dy)
                         if moved { revealSelectedMarker(fit: fit.size, pane: pane) }
                         return moved
+                    },
+                    onEscape: { isEditingText in
+                        if model.isPickingGrey { model.isPickingGrey = false; return true }
+                        guard !isEditingText, model.selectedMarkerID != nil else { return false }
+                        model.selectedMarkerID = nil
+                        return true
                     },
                     onPress: { down in
                         // Mouse down shows the original too, but only in the full layout.
@@ -182,9 +193,9 @@ struct PhotoMarkerView: View {
                 .frame(width: visible.width, height: visible.height)
                 .overlay(alignment: .topLeading) {
                     if previewActive && model.previewLayout == .full {
-                        tag(model.isShowingOriginal ? "Original" : "Preview (hold D for the original)")
+                        tag(model.isShowingOriginal ? model.originalLabel : "Preview (hold D for the original)")
                     } else {
-                        tag(previewActive ? "Original" : model.compareMode == .after ? "After" : "Before")
+                        tag(previewActive ? model.originalLabel : model.compareMode == .after ? "After" : "Before")
                     }
                 }
                 .overlay(alignment: .topTrailing) {
@@ -236,6 +247,7 @@ struct PhotoMarkerView: View {
                     .position(x: visible.midX, y: visible.midY)
                     .allowsHitTesting(false)
             }
+            if model.isPickingGrey { greyPicker(rect: rect) }
         }
         .coordinateSpace(.named("photoPane"))
         .frame(width: pane.width, height: pane.height)
@@ -253,6 +265,25 @@ struct PhotoMarkerView: View {
         }
         guard location.y > pane.height + gap / 2 else { return location }
         return CGPoint(x: location.x, y: location.y - pane.height - gap)
+    }
+
+    /// Lies over the photo and its markers while the white balance eyedropper is on: the next click picks the grey.
+    private func greyPicker(rect: CGRect) -> some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .frame(width: rect.width, height: rect.height)
+            .onTapGesture { location in
+                model.pickGrey(at: CGPoint(x: location.x / rect.width, y: location.y / rect.height))
+            }
+            .onContinuousHover { phase in
+                switch phase {
+                case .active: NSCursor.crosshair.set()
+                case .ended: NSCursor.arrow.set()
+                }
+            }
+            .onDisappear { NSCursor.arrow.set() }
+            .position(x: rect.midX, y: rect.midY)
+            .accessibilityLabel("Click something that should be grey")
     }
 
     private func tag(_ text: String) -> some View {
@@ -331,6 +362,19 @@ struct PhotoMarkerView: View {
     @ViewBuilder
     private var captions: some View {
         VStack(spacing: 6) {
+            if model.isPickingGrey {
+                Label("Click something that should be grey · Esc to stop", systemImage: "eyedropper")
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(.regularMaterial, in: Capsule())
+            } else if model.isBalanced {
+                Label("White balance on: \(model.balance.adjustment.summary)", systemImage: "eyedropper")
+                    .font(.caption)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(.regularMaterial, in: Capsule())
+            }
             if let notice = model.notice {
                 Label(notice, systemImage: "checkmark.circle.fill")
                     .font(.caption)
@@ -488,7 +532,7 @@ struct PhotoMarkerView: View {
             Image(systemName: "photo.on.rectangle.angled")
                 .font(.system(size: 48))
                 .foregroundStyle(.secondary)
-            Text("Drop a photo here or press ⌘O")
+            Text("Drop a photo here, paste one (⌘V) or press ⌘O")
                 .font(.title3)
                 .foregroundStyle(.secondary)
             Button("Open Photo…") { model.presentOpenPanel() }
@@ -573,6 +617,20 @@ private struct LayoutIcon: View {
                 context.fill(Path(roundedRect: box, cornerRadius: 1.5), with: ink)
             }
         }
+    }
+}
+
+/// Where the grey for the white balance was picked.
+private struct GreySpot: View {
+    var body: some View {
+        Image(systemName: "eyedropper")
+            .font(.system(size: 9, weight: .bold))
+            .foregroundStyle(.black)
+            .frame(width: 18, height: 18)
+            .background(Circle().fill(.white.opacity(0.85)))
+            .overlay(Circle().stroke(.black.opacity(0.6), lineWidth: 1))
+            .allowsHitTesting(false)
+            .accessibilityLabel("Grey picked for the white balance")
     }
 }
 

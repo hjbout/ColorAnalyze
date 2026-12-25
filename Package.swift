@@ -12,5 +12,6 @@ let package = Package(
         .target(name: "ColorCore"),
         .executableTarget(name: "ColorAnalyze", dependencies: ["ColorCore"]),
         .testTarget(name: "ColorCoreTests", dependencies: ["ColorCore"]),
+        .testTarget(name: "ColorAnalyzeTests", dependencies: ["ColorAnalyze", "ColorCore"]),
     ]
 )

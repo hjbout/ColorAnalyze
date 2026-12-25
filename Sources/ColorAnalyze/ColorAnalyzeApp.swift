@@ -5,7 +5,7 @@ import SwiftUI
 @main
 struct ColorAnalyzeApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @AppStorage(PaneTab.storageKey) private var paneTab: PaneTab = .harmony
+    @AppStorage(PaneTab.storageKey) private var paneTab: PaneTab = .prepare
 
     var body: some Scene {
         Window("ColorAnalyze", id: "main") {
@@ -27,21 +27,22 @@ struct ColorAnalyzeApp: App {
                 }
                 Divider()
                 Button("Show Photo in Finder") {
-                    if let url = delegate.model.image?.url { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                    if let url = delegate.model.image?.fileURL { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                 }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
-                .disabled(delegate.model.image == nil)
+                .disabled(delegate.model.image?.fileURL == nil)
                 Divider()
                 Button("Previous Photo in Folder") { delegate.model.stepPhoto(-1) }
                     .keyboardShortcut("[")
-                    .disabled(delegate.model.image == nil || delegate.model.isAnalyzing)
+                    .disabled(delegate.model.image?.fileURL == nil || delegate.model.isAnalyzing)
                 Button("Next Photo in Folder") { delegate.model.stepPhoto(1) }
                     .keyboardShortcut("]")
-                    .disabled(delegate.model.image == nil || delegate.model.isAnalyzing)
+                    .disabled(delegate.model.image?.fileURL == nil || delegate.model.isAnalyzing)
             }
             CommandGroup(replacing: .saveItem) {
                 Button("Save Session") { delegate.model.saveSession() }
                     .keyboardShortcut("s")
+                    .disabled(delegate.model.image != nil && delegate.model.image?.fileURL == nil)
                 Button("Export Report as PNG…") { delegate.model.presentExportPanel(.reportPNG) }
                     .keyboardShortcut("e", modifiers: [.command, .shift])
                 Button("Export Color List as CSV…") { delegate.model.presentExportPanel(.colorsCSV) }
@@ -71,9 +72,9 @@ struct ColorAnalyzeApp: App {
                 Button("Actual Pixels") { delegate.model.zoomToActualPixels() }
                     .keyboardShortcut("1", modifiers: .command)
                 Divider()
-                Button("Show Harmony") { paneTab = .harmony }
+                Button("Show Prepare") { paneTab = .prepare }
                     .keyboardShortcut("1", modifiers: [.command, .option])
-                Button("Show Grading") { paneTab = .grading }
+                Button("Show Look") { paneTab = .look }
                     .keyboardShortcut("2", modifiers: [.command, .option])
                 Button("Show PhotoLab Settings") { paneTab = .photoLab }
                     .keyboardShortcut("3", modifiers: [.command, .option])
@@ -89,6 +90,11 @@ struct ColorAnalyzeApp: App {
                     .keyboardShortcut("r")
                     .disabled(delegate.model.image == nil)
                 Divider()
+                Toggle("Pick Grey for White Balance", isOn: Bindable(delegate.model).isPickingGrey)
+                    .disabled(delegate.model.image == nil)
+                Button("Reset White Balance") { delegate.model.resetBalance() }
+                    .disabled(!delegate.model.isBalanced)
+                Divider()
                 Picker("Find Colors By", selection: Bindable(delegate.model).colorSelection) {
                     ForEach(ColorSelection.allCases) { Text($0.title).tag($0) }
                 }
@@ -102,7 +108,7 @@ struct ColorAnalyzeApp: App {
                 Toggle("Show Skin Tone Line", isOn: Bindable(delegate.model).showSkinTone)
                 Toggle("Show Pixel Scope", isOn: Bindable(delegate.model).showPixelScope)
                     .keyboardShortcut("v", modifiers: [])
-                Toggle("Pure Hue", isOn: Bindable(delegate.model).pureHue)
+                Toggle("Show Hue Only on the Wheel", isOn: Bindable(delegate.model).pureHue)
                     .keyboardShortcut("h", modifiers: [])
                 Toggle("Protect Skin Tones", isOn: Bindable(delegate.model).protectSkin)
                 Toggle("Show Series Palette", isOn: Bindable(delegate.model).showSeriesReference)
@@ -197,7 +203,7 @@ struct SeriesCommands: Commands {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     let model = AnalysisModel()
     let series = SeriesModel()
 
@@ -392,7 +398,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             if let gradingAmount { model.withoutRemembering { model.gradingAmount = gradingAmount } }
             if let gradingStyle { model.withoutRemembering { model.gradingStyle = gradingStyle } }
-            if let gradingTarget { model.gradingTarget = gradingTarget }
+            if let gradingTarget { model.withoutRemembering { model.gradingTarget = gradingTarget } }
+            // Again, because a saved session brings its own.
+            if let sector { model.withoutRemembering { model.harmonySector = sector } }
+            if let protectSkin { model.withoutRemembering { model.protectSkin = protectSkin } }
             if let steer { model.withoutRemembering { model.steerByIntention = steer } }
             // The subject map, for the separation check and the Separation aim; the window detects it by itself.
             if hasExports, openedPhoto != nil {
@@ -433,9 +442,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Edit ▸ Paste (⌘V). A text field with the focus comes earlier in the responder chain and keeps its own paste.
+    @objc func paste(_ sender: Any?) {
+        model.pastePhoto()
+    }
+
     /// Finder "Open With" and drops on the Dock icon.
     func application(_ application: NSApplication, open urls: [URL]) {
         if let url = urls.first { model.open(url) }
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        menuItem.action != #selector(paste(_:)) || AnalysisModel.canPastePhoto()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }

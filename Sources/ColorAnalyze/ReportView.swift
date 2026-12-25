@@ -16,6 +16,8 @@ struct ReportData {
     var afterHarmony: HarmonyFit?
     /// "Moderate" / "Strong" when subject weighting was used for the shares.
     var weighting: String?
+    /// The white balance set by hand ("Temperature +12 · Tint −3"); the photo and its colors are shown with it.
+    var whiteBalance: String?
     var hueSpace: HueSpace = .rgb
     var showSkinTone = true
     /// The series palette drawn as a reference on the wheel; empty when there is none or it is hidden.
@@ -102,7 +104,8 @@ struct ReportView: View {
                 Text(data.title)
                     .font(.system(size: 28, weight: .bold))
                 Text("\(data.markers.count) dominant colors · \(data.date.formatted(date: .long, time: .shortened))"
-                     + (data.weighting.map { " · weighted toward the subject (\($0.lowercased()))" } ?? ""))
+                     + (data.weighting.map { " · weighted toward the subject (\($0.lowercased()))" } ?? "")
+                     + (data.whiteBalance.map { " · white balance adjusted (\($0))" } ?? ""))
                     .font(.system(size: 14))
                     .foregroundStyle(.secondary)
                 if let intention = data.intention {

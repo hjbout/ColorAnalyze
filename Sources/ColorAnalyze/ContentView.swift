@@ -25,7 +25,7 @@ enum WorkspaceLayout: String, CaseIterable, Identifiable {
     /// The width of the wheel's pane in the Large Wheel layout: the square that fits above the sliders, as long as the photo
     /// keeps a useful width.
     static func largeWheelWidth(in window: CGSize) -> CGFloat {
-        let photoWidth: CGFloat = 480, underWheel: CGFloat = 104   // the margins, the Saturation row and the Amount bar
+        let photoWidth: CGFloat = 480, underWheel: CGFloat = 84 + ColorWheelView.underWheelHeight   // the margins and the Amount bar
         return max(360, min(window.height - underWheel, window.width - photoWidth))
     }
 }
@@ -80,7 +80,7 @@ struct ContentView: View {
         }
         .onChange(of: model.colorGrading != nil, initial: true) { _, hasGrading in model.hasGrading = hasGrading }
         .onChange(of: undoManager) { model.undoManager = undoManager }
-        .navigationTitle(model.image.map { $0.url.lastPathComponent + (model.isDirty ? " — Edited" : "") } ?? "ColorAnalyze")
+        .navigationTitle(model.image.map { $0.url.lastPathComponent + (model.isDirty && $0.fileURL != nil ? " — Edited" : "") } ?? "ColorAnalyze")
         .overlay {
             if model.isAnalyzing {
                 ProgressView("Analyzing…")
@@ -94,11 +94,11 @@ struct ContentView: View {
             return true
         }
         .sheet(isPresented: $model.showGradedPhotoExportSheet) { GradedPhotoExportSheet() }
-        .alert("Cannot Open Photo", isPresented: Binding(
-            get: { model.errorMessage != nil },
-            set: { if !$0 { model.errorMessage = nil } }
+        .alert(model.problem?.title ?? "", isPresented: Binding(
+            get: { model.problem != nil },
+            set: { if !$0 { model.problem = nil } }
         )) {
-            Button("OK") { model.errorMessage = nil }
+            Button("OK") { model.problem = nil }
         } message: {
             Text(model.errorMessage ?? "")
         }
@@ -117,7 +117,7 @@ struct ContentView: View {
                 } label: {
                     Label("Previous Photo", systemImage: "chevron.left")
                 }
-                .disabled(model.image == nil || model.isAnalyzing)
+                .disabled(model.image?.fileURL == nil || model.isAnalyzing)
                 .help("Previous photo in the folder (⌘[). Unsaved changes are not saved.")
 
                 Button {
@@ -125,7 +125,7 @@ struct ContentView: View {
                 } label: {
                     Label("Next Photo", systemImage: "chevron.right")
                 }
-                .disabled(model.image == nil || model.isAnalyzing)
+                .disabled(model.image?.fileURL == nil || model.isAnalyzing)
                 .help("Next photo in the folder (⌘]). Unsaved changes are not saved.")
 
                 Button {
@@ -133,7 +133,7 @@ struct ContentView: View {
                 } label: {
                     Label("Save Session", systemImage: "square.and.arrow.down")
                 }
-                .disabled(model.image == nil)
+                .disabled(model.image?.fileURL == nil)
                 .help("Save markers and settings next to the photo (⌘S)")
 
                 Menu {

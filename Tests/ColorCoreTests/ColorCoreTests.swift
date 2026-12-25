@@ -195,6 +195,31 @@ import Testing
         #expect(try JSONDecoder().decode(Session.Marker.self, from: Data(old.utf8)).isProtected == nil)
     }
 
+    @Test func gradingChoicesSurviveARoundTripAndAreOptional() throws {
+        var session = Self.sample()
+        session.style = GradingStyle.tealOrange.rawValue
+        session.amount = 2
+        session.target = "separation"
+        session.protectSkin = false
+        session.harmonySector = 25
+        session.steerByIntention = true
+        #expect(try JSONDecoder().decode(Session.self, from: JSONEncoder().encode(session)) == session)
+        let old = try JSONDecoder().decode(Session.self, from: JSONEncoder().encode(Self.sample()))
+        #expect(old.style == nil && old.amount == nil && old.target == nil)
+        #expect(old.protectSkin == nil && old.harmonySector == nil && old.steerByIntention == nil)
+    }
+
+    @Test func whiteBalanceSurvivesARoundTripAndIsOptional() throws {
+        var session = Self.sample()
+        session.temperature = -12
+        session.tint = 4
+        session.greyX = 0.25
+        session.greyY = 0.75
+        #expect(try JSONDecoder().decode(Session.self, from: JSONEncoder().encode(session)) == session)
+        let old = try JSONDecoder().decode(Session.self, from: JSONEncoder().encode(Self.sample()))
+        #expect(old.temperature == nil && old.tint == nil && old.greyX == nil && old.greyY == nil)
+    }
+
     @Test func sampleRadiusSurvivesARoundTripAndIsOptional() throws {
         var session = Self.sample()
         session.markers[0].sampleRadius = 0.03
@@ -2403,12 +2428,113 @@ import Testing
         #expect(check.direction?.contains("cool") == true && check.advice?.contains("warmer") == true)
     }
 
+    /// 40 % grey, from dark to light, next to three areas of `colors`, all under a light with these gains.
+    static func scene(_ colors: [SRGBColor], red: Float = 1, blue: Float = 1) -> PixelBuffer {
+        var linear: [SIMD3<Float>] = []
+        for y in 0..<100 {
+            for x in 0..<100 {
+                let light = 0.05 + 0.6 * Float(y) / 100
+                let color = x < 40 ? SIMD3(repeating: light) : colors[(x - 40) * colors.count / 60].linear * (0.6 + 0.6 * Float(y) / 100)
+                linear.append(color * SIMD3(red, 1, blue) / (0.2126 * red + 0.7152 + 0.0722 * blue))
+            }
+        }
+        return PixelBuffer(width: 100, height: 100, linear: linear)
+    }
+    static let muted = [SRGBColor(r: 0.45, g: 0.55, b: 0.65), SRGBColor(r: 0.40, g: 0.50, b: 0.38), SRGBColor(r: 0.60, g: 0.50, b: 0.42)]
+    static let skyAndWater = [SRGBColor(r: 0.45, g: 0.55, b: 0.65), SRGBColor(r: 0.40, g: 0.52, b: 0.66)]
+
+    /// The gains are those measured for 5694 → 7000 K and 5694 → 4500 K (calibration/whitebalance), and a stronger one.
+    /// Muted colors that the cast pulls toward grey must not hide what happened to the real greys.
+    @Test(arguments: [muted, skyAndWater]) func aCastOnRealGreysIsFoundBetweenMutedColors(colors: [SRGBColor]) {
+        #expect(WhiteBalanceCheck.check(Self.scene(colors)).verdict == .neutral)
+        for (red, blue) in [(1.14, 0.858), (1.3, 0.7), (0.768, 1.215)] as [(Float, Float)] {
+            let check = WhiteBalanceCheck.check(Self.scene(colors, red: red, blue: blue))
+            #expect(check.verdict == (red == 1.14 ? .slight : .clear))
+            #expect(check.direction?.contains(red > 1 ? "warm" : "cool") == true)
+            #expect(abs(check.neutralShare - 0.4) < 0.02)
+        }
+    }
+
+    @Test func colorsWithoutACommonGreySayNothing() {
+        // Every muted color once: plenty of low chroma, but nothing that points to one light.
+        var linear: [SIMD3<Float>] = []
+        for i in 0..<100 {
+            for j in 0..<100 {
+                linear.append(SRGBColor(oklab: SIMD3(0.6, Float(i - 50) / 50 * 0.09, Float(j - 50) / 50 * 0.09)).linear)
+            }
+        }
+        #expect(WhiteBalanceCheck.check(PixelBuffer(width: 100, height: 100, linear: linear)).verdict == .unknown)
+    }
+
     @Test func tooFewNeutralPixelsSaysNothing() {
         let check = WhiteBalanceCheck.check(Self.buffer(neutralPixels: 2))
         #expect(check.verdict == .unknown && check.direction == nil)
     }
 }
 
+
+@Suite struct WhiteBalanceAdjustmentTests {
+    /// PhotoLab's measured gains (calibration/whitebalance), relative to green, against the adjustment for the same shift.
+    @Test(arguments: [(-41.1, 0.768, 1.215), (27.6, 1.140, 0.858)]) func temperatureFollowsWhatPhotoLabDid(mired: Double, red: Float, blue: Float) {
+        let gains = WhiteBalanceAdjustment(temperature: mired / 1.5).gains
+        #expect(abs(gains.x / gains.y / red - 1) < 0.05)
+        #expect(abs(gains.z / gains.y / blue - 1) < 0.05)
+    }
+
+    @Test func tintFollowsWhatPhotoLabDid() {
+        let gains = WhiteBalanceAdjustment(tint: 43).gains
+        #expect(abs(gains.x / gains.y - 1.232) < 0.01 && abs(gains.z / gains.y - 1.230) < 0.01)
+    }
+
+    @Test func neutralChangesNothingAndAGreyKeepsItsLuminance() {
+        #expect(WhiteBalanceAdjustment().isNeutral && WhiteBalanceAdjustment().gains == SIMD3(repeating: 1))
+        let grey = SIMD3<Float>(repeating: 0.3) * WhiteBalanceAdjustment(temperature: 60, tint: -40).gains
+        #expect(abs(0.2126 * grey.x + 0.7152 * grey.y + 0.0722 * grey.z - 0.3) < 1e-4)
+        #expect(grey.x > grey.z)   // warmer
+        #expect(WhiteBalanceAdjustment(temperature: 500, tint: -.infinity) == WhiteBalanceAdjustment(temperature: 100, tint: 0))
+    }
+
+    @Test(arguments: [(40.0, -20.0), (-65, 30), (3, 0), (90, 90)]) func theEyedropperUndoesAKnownCast(temperature: Double, tint: Double) throws {
+        let cast = SIMD3<Float>(repeating: 0.25) / WhiteBalanceAdjustment(temperature: temperature, tint: tint).gains
+        let found = try WhiteBalanceAdjustment.neutralizing(cast)
+        #expect(found == WhiteBalanceAdjustment(temperature: temperature, tint: tint))
+        let grey = ColorMath.linearToOKLab(cast * found.gains)
+        #expect((grey.y * grey.y + grey.z * grey.z).squareRoot() < 0.002)
+    }
+
+    @Test func theEyedropperRefusesWhatCannotBeAGrey() {
+        #expect(throws: WhiteBalanceAdjustment.SpotProblem.tooDark) { try WhiteBalanceAdjustment.neutralizing(SIMD3(0.001, 0.001, 0.001)) }
+        #expect(throws: WhiteBalanceAdjustment.SpotProblem.clipped) { try WhiteBalanceAdjustment.neutralizing(SIMD3(1, 0.9, 0.8)) }
+        #expect(throws: WhiteBalanceAdjustment.SpotProblem.tooColorful) { try WhiteBalanceAdjustment.neutralizing(SRGBColor(r: 0.9, g: 0.5, b: 0.2).linear) }
+        #expect(throws: WhiteBalanceAdjustment.SpotProblem.tooColorful) { try WhiteBalanceAdjustment.neutralizing(SIMD3(0.4, 0.2, -0.01)) }
+    }
+
+    @Test func theWords() {
+        #expect(WhiteBalanceAdjustment(temperature: 12, tint: -3).summary == "Temperature +12 · Tint −3")
+        #expect(WhiteBalanceAdjustment(tint: 5).summary == "Tint +5" && WhiteBalanceAdjustment().summary.isEmpty)
+        #expect(WhiteBalanceAdjustment(temperature: -8, tint: 5).directionInPhotoLab == "a cooler Temperature and Tint toward magenta")
+        #expect(WhiteBalanceAdjustment().directionInPhotoLab == nil)
+    }
+
+    /// The same white balance through the buffer, the plan and the plan after it: what the wheel shows is what the preview and
+    /// the export render.
+    @Test func thePlanAppliesItBeforeTheGrading() {
+        let adjustment = WhiteBalanceAdjustment(temperature: -30, tint: 10)
+        let buffer = PixelBuffer(width: 3, height: 1, linear: [SIMD3(0.5, 0.3, 0.1), SIMD3(0.1, 0.2, 0.4), SIMD3(0.3, 0.3, 0.3)])
+        let corrected = buffer.adjusted(by: adjustment)
+        var settings = GradePreviewSettings(shadows: .init(dxoHue: 231, saturation: 40), hueShifts: [.orange: 12, .blue: -9], contrast: 20)
+        let grading = GradePreview.Plan(settings)
+        settings.whiteBalance = adjustment
+        let both = GradePreview.Plan(settings)
+        for i in 0..<3 {
+            let expected = grading.applyLinear(linear: corrected.linear[i], lab: corrected.lab[i])
+            let found = both.applyLinear(linear: buffer.linear[i], lab: buffer.lab[i])
+            #expect(simd_length(expected - found) < 1e-5)
+            #expect(simd_length(corrected.lab[i] - ColorMath.linearToOKLab(corrected.linear[i])) < 1e-6)
+        }
+        #expect(settings.whiteBalance == adjustment && !settings.isIdentity)
+    }
+}
 
 @Suite struct KMeansRestartTests {
     static func points() -> [SIMD3<Float>] {
@@ -3189,5 +3315,24 @@ import Testing
         #expect(weights.target[0..<10].allSatisfy { $0 > 0 } && weights.target[10...].allSatisfy { $0 == 0 })
         if DxOMapping.channel(for: orangeB) == channel { #expect(weights.conflict[10..<20].allSatisfy { $0 > 0 }) }
         #expect(weights.conflict[20...].allSatisfy { $0 == 0 })
+    }
+}
+
+@Suite struct PastedPhotoTests {
+    @Test func aPictureInMemoryLoadsAndExportsWithoutAFile() throws {
+        let context = try #require(CGContext(data: nil, width: 40, height: 30, bitsPerComponent: 8, bytesPerRow: 0,
+                                             space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                             bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        let encoded = NSMutableData()
+        let target = try #require(CGImageDestinationCreateWithData(encoded, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(target, try #require(context.makeImage()), nil)
+        #expect(CGImageDestinationFinalize(target))
+
+        let photo = try ImageLoader.load(data: encoded as Data, name: "Pasted photo")
+        #expect(photo.fileURL == nil)
+        #expect(photo.url.lastPathComponent == "Pasted photo")
+        #expect(!FileManager.default.fileExists(atPath: photo.url.path))
+        let full = try GradedPhotoExport.loadFullResolution(url: photo.url, data: photo.data)
+        #expect(full.image.width == 40 && full.image.height == 30)
     }
 }

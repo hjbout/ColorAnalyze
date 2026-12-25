@@ -196,7 +196,7 @@ struct VariantGrid: View {
             LazyVGrid(columns: focus ? Array(repeating: GridItem(.flexible(), spacing: 10), count: columns)
                                      : [GridItem(.adaptive(minimum: 260), spacing: 10)], spacing: 10) {
                 if let original = model.image?.display {
-                    cell(original, title: "Original", detail: nil, isActive: false, maxHeight: cellHeight, action: nil)
+                    cell(original, title: model.originalLabel, detail: nil, isActive: false, maxHeight: cellHeight, action: nil)
                 }
                 ForEach(Array(model.variants.enumerated()), id: \.element.id) { index, variant in
                     let preview = model.variantPreviews[variant.id]

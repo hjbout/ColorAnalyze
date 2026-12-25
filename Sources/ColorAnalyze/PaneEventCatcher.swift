@@ -16,6 +16,8 @@ struct PaneEventCatcher: NSViewRepresentable {
     var onMagnify: (CGFloat, CGPoint) -> Bool
     /// An arrow key (dx, dy in steps; 10 with ⇧, y grows downward) while no text is being edited.
     var onArrow: (Int, Int) -> Bool
+    /// Esc, anywhere in the window; true as argument while text is being edited. The color list would keep it from the menu.
+    var onEscape: ((Bool) -> Bool)?
     /// The left mouse button goes down (true) or up (false) over the pane. The event always continues to the views below.
     var onPress: ((Bool) -> Void)?
     /// The pointer moves over the pane (its location, top-left origin) or leaves it (nil). Never blocks other views.
@@ -27,6 +29,7 @@ struct PaneEventCatcher: NSViewRepresentable {
         view.onScroll = onScroll
         view.onMagnify = onMagnify
         view.onArrow = onArrow
+        view.onEscape = onEscape
         view.onPress = onPress
         view.onHover = onHover
     }
@@ -35,6 +38,7 @@ struct PaneEventCatcher: NSViewRepresentable {
         var onScroll: ((Scroll, CGPoint) -> Bool)?
         var onMagnify: ((CGFloat, CGPoint) -> Bool)?
         var onArrow: ((Int, Int) -> Bool)?
+        var onEscape: ((Bool) -> Bool)?
         var onPress: ((Bool) -> Void)?
         var onHover: ((CGPoint?) -> Void)?
         private var monitor: Any?
@@ -110,20 +114,21 @@ struct PaneEventCatcher: NSViewRepresentable {
             return onScroll?(scroll, location) ?? false
         }
 
-        /// Arrow keys nudge the selected marker, unless text or another control is using the keyboard.
+        /// Esc, and the arrow keys that nudge the selected marker unless text or another control is using the keyboard.
         private func handleKey(_ event: NSEvent) -> Bool {
             let step = event.modifierFlags.contains(.shift) ? 10 : 1
             let blocked: NSEvent.ModifierFlags = [.command, .control, .option]
             guard event.modifierFlags.intersection(blocked).isEmpty else { return false }
+            let responder = window?.firstResponder
             let move: (Int, Int)
             switch event.keyCode {
             case 123: move = (-step, 0)
             case 124: move = (step, 0)
             case 125: move = (0, step)
             case 126: move = (0, -step)
+            case 53: return onEscape?(responder is NSText) ?? false
             default: return false
             }
-            let responder = window?.firstResponder
             if responder is NSText || responder is NSControl { return false }
             return onArrow?(move.0, move.1) ?? false
         }

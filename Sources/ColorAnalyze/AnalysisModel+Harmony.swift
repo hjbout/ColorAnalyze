@@ -41,13 +41,12 @@ struct HarmonyMemo {
 extension AnalysisModel {
     // MARK: White balance
 
-    /// Color cast of the nearly neutral parts of the whole photo (not subject-weighted: a cast is a property of the light).
+    /// Color cast of the greys of the whole photo, under the white balance set by hand (not subject-weighted: a cast is a property of the light).
     var whiteBalance: WhiteBalanceCheck {
         guard let image else { return WhiteBalanceCheck(neutralShare: 0, cast: 0, a: 0, b: 0) }
-        let key = "\(image.url.path)|\(image.analysis.width)x\(image.analysis.height)"
-        if let cache = whiteBalanceCache, cache.key == key { return cache.check }
+        if let cache = whiteBalanceCache, cache.version == image.version { return cache.check }
         let check = WhiteBalanceCheck.check(image.analysis)
-        whiteBalanceCache = (key, check)
+        whiteBalanceCache = (image.version, check)
         return check
     }
 
