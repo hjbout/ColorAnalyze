@@ -1,7 +1,5 @@
 #  ColorAnalyze in 10 minuten
 
-> De schermafbeeldingen in deze handleiding tonen nog de vorige indeling, met de tabs Harmony en Grading.
-
 Van foto naar een startpunt voor color grading in DxO PhotoLab, met de meegeleverde voorbeeldfoto [`voorbeeldfoto.jpg`](voorbeeldfoto.jpg): een avond aan een meer, met een klein rood bootje en een figuur in een gele jas. (Een getekende illustratie, geen echte foto; het gaat om de kleuren.)
 
 ## 1. Open de foto en schrijf je intentie op
@@ -25,28 +23,28 @@ Wil je juist weten wat de foto qua oppervlak domineert, kies dan **Area**. Dat l
 ## 3. Corrigeer de markers
 
 - **Slepen**: pak een marker en zet hem op een ander deel van de foto; wiel en lijst volgen direct.
-- **Suggest Marker** (de toverstaf in de toolbar, ⌥⌘M) voegt een marker toe op de kleur die nog geen marker heeft. Op de voorbeeldfoto vind je zo met een paar keer klikken de donkere oever, de oranje gloed, de gele jas en het rode bootje.
+- **Suggest Marker** (de toverstaf in de toolbar, ⌥⌘M) voegt een marker toe op de kleur die nog geen marker heeft. Handig als de analyse iets heeft overgeslagen.
 - **Dubbelklik** op de foto voegt een marker toe. **Selecteren + de min-knop (toolbar)** of het prullenbakje in de kleurenlijst verwijdert er een (op de foto: rechtsklik ▸ *Remove Marker*).
 - **Inzoomen voor precisie**: ⌘-scroll of knijp (pinch) op de plek waar je wilt zijn, scroll of sleep om te verplaatsen, **⌘0** is weer de hele foto. Bij een geselecteerde marker toont een ring het gebied waarover de kleur wordt gemiddeld, met een stip op de exacte plek.
 
-Voor de voorbeeldfoto: zoom in op het bootje, dubbelklik op de gele jas (marker 5) en op de rode romp (marker 6). Met **Sample size** (bij de geselecteerde kleur, 0,3–5 %, dubbelklik zet terug) bepaal je over hoeveel van de omgeving de kleur wordt gemiddeld: klein voor een klein detail als de jas, groter voor een korrelig vlak; het gestippelde rondje op de ingezoomde foto toont het gebied. Selecteer een marker en je ziet de **regio** van die kleur oplichten (hier de romp: 0,5 % van de foto) — handig om te zien waar een DxO-lokale aanpassing moet komen.
+Voor de voorbeeldfoto: de gele jas (marker 3) en de rode romp (marker 5) heeft de app zelf al gevonden. Zoom in op het bootje en klik op marker 5. Met **Sample size** (bij de geselecteerde kleur, 0,3–5 %, dubbelklik zet terug) bepaal je over hoeveel van de omgeving de kleur wordt gemiddeld: klein voor een klein detail als de jas, groter voor een korrelig vlak; het gestippelde rondje op de ingezoomde foto toont het gebied. Selecteer een marker en je ziet de **regio** van die kleur oplichten (hier de romp: 0,5 % van de foto) — handig om te zien waar een DxO-lokale aanpassing moet komen.
 
 ![Ingezoomd op het bootje](img/stap2-zoom.png)
 
-Zoom daarna terug (⌘0), verwijder de dubbele blauwen en zet een marker op de zon (marker 7). Resultaat: de blauwe schaduwen, het warme huidtint-achtige wolkenoranje, de gele jas, het rode bootje en de zon staan nu allemaal in het palet.
+Zoom daarna terug (⌘0) en dubbelklik op de zon (marker 7). Resultaat: de blauwe lucht, het warme huidtint-achtige oranje, de gele jas, het paars van de heuvels en de wolken, het rode bootje en de zon staan nu allemaal in het palet.
 
 ![Na het corrigeren](img/stap3-resultaat.png)
 
 ## 4. Lees het wiel en de harmonie
 
-- In de tab **Look** kiest *Harmony → Auto* het sjabloon dat het best past (hier *Complementary*, good). Kies zelf een ander sjabloon of draai het met de handle aan de rand van het wiel. Met **Sector** onder *Fine-tune* stel je in hoe breed een doel is: bij *±10°* (standaard) hoeft een kleur die binnen 10° van het doel valt niet te verschuiven, bij *exact* schuift alles naar de spaak.
+- In de tab **Look** kiest *Harmony → Auto* het sjabloon dat het best past (hier *Square*, very good). Kies zelf een ander sjabloon of draai het met de handle aan de rand van het wiel. Met **Sector** onder *Fine-tune* stel je in hoe breed een doel is: bij *±10°* (standaard) hoeft een kleur die binnen 10° van het doel valt niet te verschuiven, bij *exact* schuift alles naar de spaak.
 - **View-menu** (rechtsboven bij het wiel): hier kies je wat het wiel toont, zoals de voorspelde kleuren, de huidtoonlijn en de pixelwolk. *Explain the Wheel* legt in het kort uit wat de markers en lijnen betekenen.
 - **Een kleur kiezen**: klik op een kleur en de andere kleuren vervagen iets, zijn doel verschijnt op de rand van het wiel, en onder het wiel staat zijn regelaar **Saturation** in plaats van de helderheidsbalk. Klik naast de kleuren, of druk op **Esc**, om hem weer los te laten.
 - **Hue Only** (in het View-menu, of `H`): normaal staat een bleke kleur dicht bij het midden, waar je de tint nauwelijks kunt lezen. Hue Only zet alle kleuren op de rand, in banen zodat ze elkaar niet bedekken. Zo zie je dat een "witte" muur eigenlijk magenta of blauw is. Alleen de weergave verandert, niet de harmonie of de grading. Een holle stip met een ring van puntjes heeft zo weinig kleur dat zijn tint grotendeels ruis is: hij telt niet mee voor de harmonie. Een kleur zonder enige tint blijft in het midden.
 - **Harmonieën vergelijken**: in het menu *Harmony* staan alle sjablonen met in woorden hoe goed ze passen, de beste bovenaan. De precieze graden staan onder *Fine-tune*. Klik er een aan om hem te kiezen. De lijst is een voorstel: kies wat past bij je intentie, ook als dat niet de bovenste is.
 - **Doelen verplaatsen**: kies een kleur en er verschijnt een kleine genummerde greep op de rand van het wiel. Dat is het doel van die kleur, en je kunt hem verslepen zonder dat de andere doelen meebewegen. Bij een spaak klikt de greep vast en draait hij voortaan mee met de harmonie; zo kies je zelf welke kleur naar welke spaak gaat. Houd **⌥** ingedrukt om hem vrij te plaatsen. Dubbelklik zet het doel terug. Wil je alle doelen tegelijk zien, zet dan *Targets of All Colors* aan in het View-menu. Wil je een kleur ook levendiger of juist gedempter, gebruik dan de regelaar **Saturation** onder het wiel (−100 % tot +100 %). De driehoekjes rechts ernaast verhogen of verlagen de waarde met 1. PhotoLabs HSL Saturation van dat kanaal doet dit, dus de waarde staat in de tab **PhotoLab** en andere kleuren in hetzelfde kanaal bewegen mee; die verschijnen dan bij *Local adjustments*. Met de preview aan toont het stippellijn-bolletje wat de grading werkelijk haalt, en een dunne lijn wat er aan het doel ontbreekt. De bolletjes kunnen wel meebewegen: de wielen en HSL-handles werken op alle kleuren tegelijk.
 - **Anker**: rechtsklik op een kleur ▸ *Anchor Harmony Here* draait de harmonie zo dat een spaak precies op die kleur valt, en beschermt die kleur.
-- In de lijst staat per kleur wat er moet gebeuren: *Orange: hue +8° → 29°* betekent dat die kleur 8° richting het doel moet schuiven. **Groen = op doel.**
+- In de lijst staat per kleur wat er moet gebeuren: *Red: hue +7° → 12°* betekent dat die kleur 7° richting het doel moet schuiven. **Groen = op doel.**
 - *Skin tone*: kleuren in de huidtintband krijgen een regel erbij. Het is een vuistregel, geen huiddetectie.
 - **Kleur beschermen**: sommige kleuren zijn bewust gekozen en moeten niet naar de harmonie worden getrokken, zoals de gele jas en het rode bootje. Klik op het slotje in de rij van de kleur in de lijst, of rechtsklik op de marker ▸ *Protect Color (keep its hue)*. Een beschermde kleur krijgt een oranje *Protected*-label; klik op het label om de bescherming weer op te heffen. De grading, de voorspelling en de preview tinten de foto dan rond die kleur, en de HSL-voorstellen slaan haar over. Huidtinten beschermen zichzelf (*Protect Skin Tones* in de tab Look, onder *Fine-tune*).
 - **Ander kleurwiel**: *Type* in het View-menu bij het wiel (RGB, RYB, DxO, OKLCH, CIELAB, Munsell, Itten) verandert op welk wiel de harmonie wordt berekend en getekend; de kleuren zelf veranderen niet.
@@ -151,9 +149,11 @@ Dit zet de algemene tint per toonbereik. Voorbeeld voor de voorbeeldfoto met de 
 
 | Toonbereik | Voorstel in ColorAnalyze | Wat je in PhotoLab invult |
 |---|---|---|
-| Shadows | Hue 227 · Sat 18 | Hue **227**, Saturation **18** |
-| Midtones | geen voorstel (*already on target*) | niets, laat op 0 |
-| Highlights | Hue 41 · Sat 25 | Hue **41**, Saturation **25** |
+| Shadows | Hue 227 · Sat 13 | Hue **227**, Saturation **13** |
+| Midtones | *Leave midtones as they are* | niets, laat op 0 |
+| Highlights | Hue 59 · Sat 15 | Hue **59**, Saturation **15** |
+
+![De tab PhotoLab met alles wat je instelt](img/stap5-photolab.png)
 
 Zonder stijl (*Neutral*) zit de voorbeeldfoto al dicht bij zijn harmonie (de kleuren zijn gemiddeld 1° van hun doel), dus dan stelt de app niets voor; bij een foto die verder afwijkt zie je ook zonder stijl grotere waarden. Let ook op dat de Hue van een wiel zelden de tint van het doel is: PhotoLab telt de tint per kleurkanaal op in een breed kleurgebied, en het model kiest de Hue die de kleuren echt dichter bij hun doel brengt (zie de README).
 
@@ -168,11 +168,11 @@ De Hue-getallen zijn PhotoLabs eigen tint (de HSV-tint in Rec.2020, gemeten met 
 
 **Deel 2: HSL, per kleur bijsturen (optioneel)**
 
-Wil je een kleur dichter naar het doel schuiven, bijvoorbeeld omdat één kleur er na deel 1 nog uitspringt? Onderaan de tab **PhotoLab** staat **HSL, by hand**. Daar staat per HSL-kanaal hoeveel graden je de Hue moet draaien, al omgerekend naar PhotoLabs eigen ring, bijvoorbeeld *Orange Hue +4° → yellow*; houd de muis erop om te zien voor welke kleuren (de getallen hangen af van je foto en je markers). Een kanaal verschijnt alleen als het minstens 2° moet bewegen; neutrale kleuren horen daar niet in (die stuur je met deel 1). Zitten er kleuren in één kanaal die tegengestelde kanten op willen, dan staat er een oranje waarschuwing: één bolletje kan ze dan niet alle bedienen.
+Wil je een kleur dichter naar het doel schuiven, bijvoorbeeld omdat één kleur er na deel 1 nog uitspringt? Onderaan de tab **PhotoLab** staat **HSL, by hand**. Daar staat per HSL-kanaal hoeveel graden je de Hue moet draaien, al omgerekend naar PhotoLabs eigen ring, bijvoorbeeld *Yellow Hue −9° → orange*; houd de muis erop om te zien voor welke kleuren (de getallen hangen af van je foto en je markers). Een kanaal verschijnt alleen als het minstens 2° moet bewegen; neutrale kleuren horen daar niet in (die stuur je met deel 1). Zitten er kleuren in één kanaal die tegengestelde kanten op willen, dan staat er een oranje waarschuwing: één bolletje kan ze dan niet alle bedienen.
 
 1. Open in PhotoLab het palet **HSL**.
-2. Kies onder **Channel** (de gekleurde bolletjes) het kanaal uit de tab in ColorAnalyze (hier *Red*, *Orange* of *Blue*).
-3. Zet de **Hue** van dat kanaal: in PhotoLab is dat geen getalveld maar het **bolletje op de buitenste ring** van het HSL-wiel (de positie van het kanaalbereik). Sleep het het aantal graden uit ColorAnalyze **naar de kleur die achter de pijl staat**: bij *Red Hue +29° → orange* schuif je het bolletje van rood richting oranje, zodat de rode kleuren oranjer worden. Plus is de richting rood → oranje → geel → groen → cyaan → blauw → paars → magenta (op de ring is dat tegen de klok in); min is de andere kant op. Het streepje op de ring markeert het midden van het kanaal; PhotoLab toont de graden niet, dus draai het bolletje op het oog zoveel graden vanaf dat streepje (een kwart van de ring is 90°, een twaalfde 30°). Doe het in kleine stappen en kijk naar de kleur in de foto. Wil je het kanaal precies op een kleur in de foto centreren, gebruik dan de **Hue Picker** (de pipet midden in het wiel) en klik op die kleur.
+2. Kies onder **Channel** (de gekleurde bolletjes) het kanaal uit de tab in ColorAnalyze (hier *Red*, *Yellow*, *Purple* of *Magenta*).
+3. Zet de **Hue** van dat kanaal: in PhotoLab is dat geen getalveld maar het **bolletje op de buitenste ring** van het HSL-wiel (de positie van het kanaalbereik). Sleep het het aantal graden uit ColorAnalyze **naar de kleur die achter de pijl staat**: bij *Red Hue +6° → orange* schuif je het bolletje van rood richting oranje, zodat de rode kleuren oranjer worden. Plus is de richting rood → oranje → geel → groen → cyaan → blauw → paars → magenta (op de ring is dat tegen de klok in); min is de andere kant op. Het streepje op de ring markeert het midden van het kanaal; PhotoLab toont de graden niet, dus draai het bolletje op het oog zoveel graden vanaf dat streepje (een kwart van de ring is 90°, een twaalfde 30°). Doe het in kleine stappen en kijk naar de kleur in de foto. Wil je het kanaal precies op een kleur in de foto centreren, gebruik dan de **Hue Picker** (de pipet midden in het wiel) en klik op die kleur.
 4. Gebruik **Saturation** en **Luminance** van hetzelfde kanaal alleen als je ook de verzadiging of helderheid wilt aanpassen. (**Vibrancy** werkt alleen op het hoofdkanaal en **Luminance** niet op het hoofdkanaal.)
 5. Verandert het kanaal meer dan alleen jouw kleur (bijvoorbeeld de hele lucht mee)? Pas het **Color Range** van het kanaal aan: de grenzen en de uitloop op het HSL-wiel. Houd **⌘** ingedrukt tijdens het slepen om in de foto te zien welk gebied meedoet.
 
