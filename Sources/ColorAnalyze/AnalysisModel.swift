@@ -340,24 +340,6 @@ final class AnalysisModel {
         body()
         suppressRemembering -= 1
     }
-    /// What a wheel preview must put back: the wheel it started from, with the harmony rotation and the edited flag.
-    @ObservationIgnored var wheelPreviewStash: (space: HueSpace, rotation: Double?, dirty: Bool)?
-    /// Shows a wheel without keeping it (`remember` false: hover in the menu) or keeps it. A preview that ends on the
-    /// wheel it began on puts back the rotation and the edited flag that switching wheels would have cleared.
-    func chooseWheel(_ space: HueSpace, remember: Bool) {
-        if remember {
-            wheelPreviewStash = nil
-            hueSpace = space
-            return
-        }
-        if wheelPreviewStash == nil { wheelPreviewStash = (hueSpace, harmonyRotationOverride, isDirty) }
-        withoutRemembering { hueSpace = space }
-        if let stash = wheelPreviewStash, stash.space == space {
-            harmonyRotationOverride = stash.rotation
-            isDirty = stash.dirty
-            wheelPreviewStash = nil
-        }
-    }
     func remember(_ value: Any, as key: String) {
         if suppressRemembering == 0 { UserDefaults.standard.set(value, forKey: "setting." + key) }
     }
@@ -555,6 +537,16 @@ final class AnalysisModel {
         didSet { if pureHue != oldValue { remember(pureHue, as: "pureHue") } }
     }
 
+    /// Shows the targets of all colors on the wheel; off, only that of the selected color. A view preference, remembered.
+    var showAllTargets = AnalysisModel.remembered("showAllTargets") ?? false {
+        didSet { if showAllTargets != oldValue { remember(showAllTargets, as: "showAllTargets") } }
+    }
+
+    /// The rows of the tabs that are folded open. A view preference, remembered; White balance is open until it is closed.
+    var openRows = Set(((AnalysisModel.remembered("openRows") as [String]?) ?? [PaneRowID.whiteBalance.rawValue]).compactMap(PaneRowID.init(rawValue:))) {
+        didSet { if openRows != oldValue { remember(openRows.map(\.rawValue).sorted(), as: "openRows") } }
+    }
+
     /// The explanation of the marks on the wheel is open (view state; SwiftUI's @State cannot be used here, see the README).
     var showWheelLegend = false
 
@@ -722,8 +714,8 @@ final class AnalysisModel {
                 compareMode = .split
                 leaveSessionChoices()
                 gradingAmount = 1   // every new photo starts with the grading as found
-                // Every new photo starts on the Harmony tab, whatever tab was open before.
-                UserDefaults.standard.set(PaneTab.harmony.rawValue, forKey: PaneTab.storageKey)
+                // Every new photo starts on the Prepare tab, whatever tab was open before.
+                UserDefaults.standard.set(PaneTab.prepare.rawValue, forKey: PaneTab.storageKey)
                 if let url = loaded.fileURL { NSDocumentController.shared.noteNewRecentDocumentURL(url) }
                 if showSaliency { refreshSaliencyOverlay() }
                 if showForeground { refreshForegroundOverlay() }

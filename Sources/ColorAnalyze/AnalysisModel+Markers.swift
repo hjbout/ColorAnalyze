@@ -184,6 +184,16 @@ extension AnalysisModel {
         return aimInput(for: marker, aim: effectiveGradingTarget, harmony: harmony)?.targetHue
     }
 
+    /// The wheel shows a color's target while the color is selected, or that of every color when asked for.
+    func showsTarget(of marker: Marker) -> Bool { showAllTargets || marker.id == selectedMarkerID }
+
+    /// The selected color, when it can be aimed at more or less saturation: it has a hue, and the grading aims at hues.
+    var saturationTargetIndex: Int? {
+        guard canEditTargets, let index = markers.firstIndex(where: { $0.id == selectedMarkerID }),
+              markers[index].color.chroma >= DxOMapping.neutralChroma else { return nil }
+        return index
+    }
+
     func isAutomaticallyProtected(_ marker: Marker) -> Bool {
         protectSkin && SkinTone.offset(of: marker.color) != nil
     }

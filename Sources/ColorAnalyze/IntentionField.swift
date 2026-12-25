@@ -2,7 +2,7 @@ import ColorCore
 import SwiftUI
 
 /// A note about the feeling a photo or series should get, with a few mood words to click.
-/// Shown at the top of the Harmony tab, before the harmony is chosen.
+/// Shown at the top of the Look tab, before the harmony is chosen.
 struct IntentionField: View {
     let title: String
     let placeholder: String

@@ -95,13 +95,6 @@ enum WheelGeometry {
     }
 }
 
-/// The tabs under the wheel, in working order: choose the harmony, steer the grading, set it in PhotoLab.
-enum PaneTab: String, CaseIterable, Identifiable {
-    case harmony, grading, photoLab
-    var id: Self { self }
-    static let storageKey = "rightPaneTab"
-}
-
 /// How far from the center each dot of the wheel sits (1 = the rim), one entry per marker.
 struct WheelDots {
     var colors: [Double]
@@ -115,11 +108,13 @@ struct WheelDots {
         pureHue ? 14 + 16 * sqrt(marker.share) : 16 + 30 * sqrt(marker.share)
     }
 
-    init(markers: [Marker], afterColors: [SRGBColor?], aimHues: [Double?], space: HueSpace, pureHue: Bool,
+    /// `aimHues` are the targets on the wheel now. `leavesRoomForAims` keeps the rim free for them with Pure Hue, also while
+    /// none is shown, so the colors do not jump when one is selected and its target appears.
+    init(markers: [Marker], afterColors: [SRGBColor?], aimHues: [Double?], leavesRoomForAims: Bool, space: HueSpace, pureHue: Bool,
          radius: CGFloat, showColors: Bool, showTargets: Bool) {
         self.pureHue = pureHue
         func degrees(_ size: CGFloat, reach: Double) -> Double { Double(size / (radius * reach)) * 180 / .pi }
-        let firstLane = aimHues.contains { $0 != nil } ? WheelGeometry.pureHueReach : WheelGeometry.pureHueRimReach
+        let firstLane = leavesRoomForAims ? WheelGeometry.pureHueReach : WheelGeometry.pureHueRimReach
         func reach(_ color: SRGBColor) -> Double { color.chroma < WheelGeometry.huelessChroma ? 0 : firstLane }
         colors = markers.map { pureHue ? reach($0.color) : $0.color.hsb.s }
         after = afterColors.map { color in color.map { pureHue ? reach($0) : $0.hsb.s } }
@@ -181,66 +176,38 @@ struct HoverCross: View {
     }
 }
 
-/// Which markers the wheel shows once a graded version (or its prediction) exists.
-enum WheelMarkerMode: String, CaseIterable, Identifiable {
-    case colors, targets, both
-    var id: Self { self }
-    var title: String {
-        switch self {
-        case .colors: "Colors"
-        case .targets: "Targets"
-        case .both: "Both"
-        }
-    }
-    var symbol: String {
-        switch self {
-        case .colors: "circle.fill"
-        case .targets: "scope"
-        case .both: "circle.circle"
-        }
-    }
-    static let storageKey = "wheelMarkerMode"
-}
-
 struct ColorWheelView: View {
     @Environment(AnalysisModel.self) private var model
     @AppStorage(WheelMarkerMode.storageKey) private var markerMode: WheelMarkerMode = .both
-    @AppStorage(PaneTab.storageKey) private var tab: PaneTab = .harmony
-    /// Off hides the target grips (and their gaps to the predictions), for a clean view of the markers.
-    @AppStorage("showTargetHandles") private var showHandles = true
+    @AppStorage(PaneTab.storageKey) private var tab: PaneTab = .prepare
 
-    /// The tab's name, with a warning sign when it holds a warning that is easy to miss.
-    private func tabTitle(_ tab: PaneTab) -> String {
-        switch tab {
-        case .harmony: "Harmony"
-        case .grading: model.whiteBalance.direction != nil || model.toneVerdict == .slight || model.toneVerdict == .clear
-            ? "Grading ⚠︎" : "Grading"
-        case .photoLab: model.effectiveGradingTarget != .emphasize && model.hslSuggestions.contains(where: \.isMixed)
-            ? "PhotoLab ⚠︎" : "PhotoLab"
-        }
-    }
+    /// How strongly the other colors show while one is selected.
+    private static let unselectedOpacity = 0.6
 
     var body: some View {
         @Bindable var model = model
         let fit = model.harmony
         // While D shows the original photo, the wheel shows only the markers the user placed.
         let original = model.isShowingOriginal
-        let showColors = original || !model.hasAfterColors || markerMode != .targets
-        let showTargets = !original && model.hasAfterColors && markerMode != .colors
+        let showColors = original || !model.hasAfterColors || markerMode.showsColors
+        let showTargets = !original && model.hasAfterColors && markerMode.showsAfter
         let scopeRequest = model.pixelScopeRequest(after: showTargets)
         let afterColors = model.markers.map { model.afterColor(for: $0) }
         let canEditTargets = model.canEditTargets
-        let aimHues = model.markers.map { canEditTargets ? model.aimHue(for: $0) : nil }
-        let showAims = showHandles && canEditTargets && !original && (!model.hasAfterColors || markerMode != .colors)
+        let allAimHues = model.markers.map { canEditTargets && !original ? model.aimHue(for: $0) : nil }
+        // The target of a color shows once the color is selected; the others step back then.
+        let aimHues = zip(model.markers, allAimHues).map { model.showsTarget(of: $0) ? $1 : nil }
+        let selectedIndex = model.markers.firstIndex { $0.id == model.selectedMarkerID }
+        let fade = { (index: Int) in selectedIndex == nil || selectedIndex == index ? 1.0 : Self.unselectedOpacity }
         let isLarge = model.workspaceLayout == .largeWheel
         VStack(spacing: 16) {
             GeometryReader { geo in
-                // Leave room for the rotation handle, which sits 7% outside the rim at any angle.
-                let side = min(geo.size.width, geo.size.height) - 68
+                // Leave room for the rotation handle, which sits 7% outside the rim at any angle, and for the label of the skin tone line.
+                let side = min(geo.size.width - 68, geo.size.height - 44)
                 let radius = side / 2
                 let center = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
-                let dots = WheelDots(markers: model.markers, afterColors: afterColors, aimHues: showAims ? aimHues : [],
-                                     space: model.hueSpace, pureHue: model.pureHue, radius: radius,
+                let dots = WheelDots(markers: model.markers, afterColors: afterColors, aimHues: aimHues,
+                                     leavesRoomForAims: allAimHues.contains { $0 != nil }, space: model.hueSpace, pureHue: model.pureHue, radius: radius,
                                      showColors: showColors, showTargets: showTargets)
                 ZStack {
                     Image(decorative: isLarge ? WheelGeometry.sharpWheelImage(for: model.hueSpace) : WheelGeometry.wheelImage(for: model.hueSpace), scale: 1)
@@ -276,19 +243,24 @@ struct ColorWheelView: View {
                     }
 
                     if let fit {
-                        HarmonyOverlay(fit: fit, markers: model.markers, center: center, radius: radius, showsShifts: showColors && !original,
+                        HarmonyOverlay(fit: fit, markers: model.markers, center: center, radius: radius,
+                                       shiftsOf: showColors && !original ? Set(model.markers.filter(model.showsTarget).map(\.id)) : [],
                                        reaches: model.pureHue ? dots.colors : nil)
                             .allowsHitTesting(false)
                         rotationHandle(fit: fit, center: center, radius: radius)
                     }
 
                     if showColors && showTargets {
-                        AfterTrails(markers: model.markers, afterColors: afterColors,
-                                    space: model.hueSpace, center: center, radius: radius, dots: model.pureHue ? dots : nil)
-                            .allowsHitTesting(false)
+                        ForEach([true, false], id: \.self) { isFront in
+                            let trails = afterColors.enumerated().map { (fade($0) == 1) == isFront ? $1 : nil }
+                            AfterTrails(markers: model.markers, afterColors: trails,
+                                        space: model.hueSpace, center: center, radius: radius, dots: model.pureHue ? dots : nil)
+                                .opacity(isFront ? 1 : Self.unselectedOpacity)
+                                .allowsHitTesting(false)
+                        }
                     }
 
-                    if showAims && showTargets {
+                    if showTargets {
                         AimGaps(afterColors: afterColors, aimHues: aimHues, dots: dots, space: model.hueSpace, center: center, radius: radius)
                             .allowsHitTesting(false)
                     }
@@ -316,6 +288,7 @@ struct ColorWheelView: View {
                         MarkerBadge(number: index + 1, color: marker.color,
                                     diameter: WheelDots.diameter(marker, pureHue: model.pureHue),
                                     isSelected: marker.id == model.selectedMarkerID, isAccent: marker.isAccent, isWeakHue: weakHue)
+                            .opacity(fade(index))
                             .position(WheelGeometry.point(rgbHue: hsb.h, space: model.hueSpace, saturation: dots.colors[index],
                                                           center: center, radius: radius))
                             // No .onHover here: it makes the rotation handle's drag stop working. Tapping a
@@ -334,6 +307,7 @@ struct ColorWheelView: View {
                             if let after = afterColors[index] {
                                 GhostBadge(number: index + 1, color: after, diameter: WheelDots.diameter(marker, pureHue: model.pureHue),
                                            isWeakHue: model.pureHue && min(marker.color.chroma, after.chroma) < DxOMapping.neutralChroma)
+                                    .opacity(fade(index))
                                     .position(WheelGeometry.point(rgbHue: after.hsb.h, space: model.hueSpace,
                                                                   saturation: dots.after[index] ?? after.hsb.s,
                                                                   center: center, radius: radius))
@@ -342,11 +316,9 @@ struct ColorWheelView: View {
                         }
                     }
 
-                    if showAims {
-                        ForEach(Array(model.markers.enumerated()), id: \.element.id) { index, marker in
-                            if let aim = aimHues[index], let reach = dots.aims[index] {
-                                aimHandle(marker, number: index + 1, hue: aim, reach: reach, center: center, radius: radius)
-                            }
+                    ForEach(Array(model.markers.enumerated()), id: \.element.id) { index, marker in
+                        if let aim = aimHues[index], let reach = dots.aims[index] {
+                            aimHandle(marker, number: index + 1, hue: aim, reach: reach, center: center, radius: radius)
                         }
                     }
 
@@ -359,85 +331,58 @@ struct ColorWheelView: View {
                     if let scopeRequest { model.renderPixelScope(scopeRequest) }
                 }
             }
-            .aspectRatio(1, contentMode: .fit)
-            .overlay(alignment: .topLeading) { projectionPicker }
-            .overlay(alignment: .bottomLeading) {
-                Toggle("Grips", isOn: $showHandles)
-                    .toggleStyle(.checkbox)
-                    .font(.caption)
-                    .disabled(!canEditTargets)
-                    .padding(.leading, 20)
-                    .help("Show the grips of the targets, to drag them to another hue. Off gives a clean view of the markers on the wheel.")
-            }
-            .overlay(alignment: .bottomTrailing) {
-                WheelLegendButton().padding(.trailing, 20)
-            }
-            .overlay(alignment: .topTrailing) {
-                if model.hasAfterColors {
-                    HStack(spacing: 2) {
-                        ForEach(WheelMarkerMode.allCases) { mode in
-                            let selected = markerMode == mode
-                            Button {
-                                markerMode = mode
-                            } label: {
-                                Image(systemName: mode.symbol)
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .frame(width: 30, height: 22)
-                                    .foregroundStyle(selected ? Color.white : Color.primary)
-                                    .background(selected ? Color.accentColor : Color.clear, in: Capsule())
-                                    .contentShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                            .help(mode.title)
-                            .accessibilityLabel(mode.title)
-                        }
-                    }
-                    .padding(3)
-                    .background(.regularMaterial, in: Capsule())
-                    .overlay(Capsule().strokeBorder(.primary.opacity(0.12)))
-                    .shadow(color: .black.opacity(0.2), radius: 2, y: 1)
-                    .padding(.trailing, 20)
-                    .help("Colors: the markers of the chosen colors. Targets: where grading moves them to. Both: the two, joined by trails.")
+            .aspectRatio(isLarge ? 1 : 360 / 336, contentMode: .fit)
+            .frame(maxWidth: .infinity)   // the menu stays at the edge of the pane when a low window makes the wheel smaller
+            .overlay(alignment: .topTrailing) { WheelViewMenu().padding(.trailing, 20) }
+            // Beside the wheel, so it can be read with the wheel in sight.
+            .popover(isPresented: $model.showWheelLegend, arrowEdge: .leading) { WheelLegend() }
+
+            // One place for two things, of one height so the wheel stays put: a color is chosen to change it.
+            Group {
+                if let index = model.saturationTargetIndex {
+                    targetSaturationRow(index)
+                } else {
+                    LightnessStrip(markers: model.markers, selectedID: model.selectedMarkerID, afterColors: afterColors)
                 }
             }
-
-            targetSaturationRow
-                .padding(.horizontal, 20)
+            .frame(height: Self.underWheelHeight)
+            .padding(.horizontal, 20)
 
             if !isLarge {
-                LightnessStrip(markers: model.markers, selectedID: model.selectedMarkerID, afterColors: afterColors)
-                    .padding(.horizontal, 20)
-
                 Picker("Panel", selection: $tab) {
-                    ForEach(PaneTab.allCases) { Text(tabTitle($0)).tag($0) }
+                    ForEach(PaneTab.allCases) { Text(model.title(of: $0)).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .padding(.horizontal, 20)
-                .help("Harmony: choose the harmony. Grading: steer the suggestion. PhotoLab: everything to set in PhotoLab (⌥⌘1, ⌥⌘2, ⌥⌘3).")
+                .help("Prepare: is the photo ready for color? Look: what should it become? PhotoLab: what to set there. (⌥⌘1, ⌥⌘2, ⌥⌘3)")
 
                 ScrollView {
                     Group {
                         switch tab {
-                        case .harmony: harmonyTab(fit: fit)
-                        case .grading: gradingTab
-                        case .photoLab: photoLabTab
+                        case .prepare: PrepareTab()
+                        case .look: LookTab()
+                        case .photoLab: PhotoLabTab()
                         }
                     }
                     .padding(.horizontal, 20)
                     .padding(.bottom, 12)
-                }
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if tab == .grading { amountBar }
                 }
             }
         }
         .padding(.top, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if isLarge { amountBar.disabled(!model.hasGrading) }
+            if isLarge {
+                AmountRow()
+                    .disabled(!model.hasGrading)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 8)
+                    .background(.bar)
+                    .overlay(alignment: .top) { Divider() }
+            }
         }
-        // Here, and not in the Grading tab: the steering changes the preview, also while that tab is not on screen.
+        // Here, and not in the Look tab: the steering changes the preview, also while that tab is not on screen.
         .task(id: model.steeringRequestKey) { if await model.settled() { await model.refreshSteering() } }
         // The subject map is detected for the separation check whether or not the colors are weighted.
         .task(id: model.image?.id) { await model.prepareSubject() }
@@ -449,66 +394,41 @@ struct ColorWheelView: View {
         }
     }
 
-    /// Natural shows saturation as the distance from the center; Pure Hue puts every color on the rim.
-    private var projectionPicker: some View {
-        HStack(spacing: 2) {
-            ForEach([false, true], id: \.self) { pure in
-                let selected = model.pureHue == pure
-                Button {
-                    model.pureHue = pure
-                } label: {
-                    Text(pure ? "Pure Hue" : "Natural")
-                        .font(.system(size: 11, weight: .semibold))
-                        .padding(.horizontal, 8)
-                        .frame(height: 22)
-                        .foregroundStyle(selected ? Color.white : Color.primary)
-                        .background(selected ? Color.accentColor : Color.clear, in: Capsule())
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(3)
-        .background(.regularMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(.primary.opacity(0.12)))
-        .shadow(color: .black.opacity(0.2), radius: 2, y: 1)
-        .padding(.leading, 20)
-        .help("Natural: the further from the center, the more saturated. Pure Hue: every color on the rim, so the hue of a pale color can be read (H). Dots with a dotted ring have too little color to count for the harmony.")
-    }
+    /// The height of what stands under the wheel: the lightness strip, or the Saturation slider of the selected color.
+    static let underWheelHeight: CGFloat = 44
 
-    /// How much more or less saturated the selected color should become. The row stays in place, also without a selection,
-    /// so the wheel does not jump.
-    private var targetSaturationRow: some View {
-        let index = model.markers.firstIndex { $0.id == model.selectedMarkerID }
-        let marker = index.map { model.markers[$0] }
-        let enabled = model.canEditTargets && (marker?.color.chroma ?? 0) >= DxOMapping.neutralChroma
-        let percent = ((marker?.targetSaturation ?? 0) * 100).rounded()
+    /// How much more or less saturated the selected color should become.
+    private func targetSaturationRow(_ index: Int) -> some View {
+        let marker = model.markers[index]
+        let percent = ((marker.targetSaturation ?? 0) * 100).rounded()
+        let isProtected = model.isProtected(marker)
         return HStack(spacing: 6) {
+            MarkerBadge(number: index + 1, color: marker.color, diameter: 20)
             Text("Saturation")
-                .foregroundStyle(enabled ? .primary : .secondary)
-            // Which color the slider is for; the place is kept without one, so the slider does not jump.
-            ZStack {
-                if enabled, let index, let marker {
-                    MarkerBadge(number: index + 1, color: marker.color, diameter: 16)
-                }
-            }
-            .frame(width: 16, height: 16)
             ResettableSlider(value: Binding(get: { percent }, set: { value in
-                if let id = marker?.id { model.setTargetSaturation(value.rounded() / 100, for: id) }
+                model.setTargetSaturation(value.rounded() / 100, for: marker.id)
             }), range: -100...100, resetValue: 0)
+                .accessibilityLabel("Saturation of color \(index + 1)")
             Text("\(percent > 0 ? "+" : "")\(Int(percent)) %")
                 .monospacedDigit()
-                .foregroundStyle(enabled ? .primary : .secondary)
                 .frame(width: 38, alignment: .trailing)
             SideStepper(canLower: percent > -100, canRaise: percent < 100) { step in
-                if let id = marker?.id { model.setTargetSaturation((percent + step) / 100, for: id) }
+                model.setTargetSaturation((percent + step) / 100, for: marker.id)
             }
+            Button {
+                model.toggleProtected(marker.id)
+            } label: {
+                Image(systemName: isProtected ? "lock.fill" : "lock.open")
+                    .foregroundStyle(isProtected ? Color.orange : Color.secondary)
+                    .frame(width: 16)
+            }
+            .buttonStyle(.borderless)
+            .help(isProtected ? "Protected: the grading leaves the hue of this color alone. Click to lift the protection."
+                              : "Protect this color: the grading then leaves its hue alone")
+            .accessibilityLabel(isProtected ? "Unprotect color \(index + 1)" : "Protect color \(index + 1)")
         }
         .font(.caption)
-        .frame(height: 20)
-        .disabled(!enabled)
-        .help(enabled ? "Target saturation of color \((index ?? 0) + 1): how much more or less saturated it should become. PhotoLab's HSL Saturation of its channel does this, so other colors in that channel go along. Drag, or use the triangles for steps of 1; double-click the slider to reset."
-                      : "Target saturation: select a color with a target to aim it at more or less saturation")
+        .help("Target saturation of color \(index + 1): how much more or less saturated it should become. PhotoLab's HSL Saturation of its channel does this, so other colors in that channel go along. Drag, or use the triangles for steps of 1; double-click the slider to reset. Click the wheel beside the colors to let go of the color.")
     }
 
     /// The grip of a color's target: it stays under the cursor, wherever the grading can bring the color.
@@ -540,41 +460,7 @@ struct ColorWheelView: View {
                     }
                 }
                 .onEnded { _ in model.draggingTargetID = nil })
-            .help("Target of color \(number). Drag to aim it at another hue: it snaps to the spokes, and turns with the harmony there (hold ⌥ to place it freely). Click to select it for the Saturation slider under the wheel, double-click to reset.")
-    }
-
-    private func seriesFitView(_ fit: PhotoConsistency, after: PhotoConsistency?) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 6) {
-                Label("\(model.referenceTitle) fit", systemImage: "diamond")
-                    .font(.subheadline)
-                ScoreBadge(score: fit.score)
-                if let after {
-                    Image(systemName: "arrow.right")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    ScoreBadge(score: after.score)
-                        .help("Fit of the graded version")
-                }
-                Spacer()
-            }
-            Text(fit.hasSuggestion ? "To match: " + (seriesSuggestion(fit) ?? "already matches the \(model.referenceNoun)")
-                                   : "Too different from the \(model.referenceNoun) to suggest an alignment")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            if let after {
-                Text(after.hasSuggestion ? (model.afterImage == nil ? "Predicted after grading, still: " : "After grading, still: ") + (seriesSuggestion(after) ?? "matches the \(model.referenceNoun)")
-                                         : (model.afterImage == nil ? "Predicted after grading: still too different from the \(model.referenceNoun)"
-                                                                    : "After grading: still too different from the \(model.referenceNoun)"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .help("How well this photo's colors fit the palette of the \(model.referenceNoun), and a starting point for aligning it (hue in sRGB degrees).")
-    }
-
-    private func fitColor(_ deviation: Double) -> Color {
-        deviation < 10 ? .green : deviation < 25 ? .orange : .red
+            .help("Target of color \(number). Drag to aim it at another hue: it snaps to the spokes, and turns with the harmony there (hold ⌥ to place it freely). Click to select the color, double-click to reset.")
     }
 
     private func rotationHandle(fit: HarmonyFit, center: CGPoint, radius: CGFloat) -> some View {
@@ -593,821 +479,6 @@ struct ColorWheelView: View {
                 model.harmonyRotationOverride = (hue - offset).rounded()
             })
             .help("Drag to rotate the harmony; double-click to reset")
-    }
-
-    /// Choosing the harmony: what the photo should become.
-    @ViewBuilder
-    private func harmonyTab(fit: HarmonyFit?) -> some View {
-        @Bindable var model = model
-        VStack(alignment: .leading, spacing: 22) {
-            IntentionField(title: "Intention", placeholder: "What should this photo feel like?",
-                           text: $model.intention)
-            if let profile = model.contrastProfile {
-                ContrastProfileView(profile: profile, after: model.afterContrastProfile, afterLabel: model.afterLabel,
-                                    fit: fit, afterFit: model.afterHarmony, aims: model.contrastAims)
-            }
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 6) {
-                    Text("Wheel").font(.subheadline).help("RGB is the ordinary sRGB hue circle. RYB is the artist's red–yellow–blue wheel, where the classic complements are red–green, orange–blue and yellow–violet. DxO is PhotoLab's own hue axis: the angles are the Hue numbers of its Color Grading and HSL wheels. OKLCH is a perceptual wheel: equal angles look like equal color steps.\n\nOn the DxO, RYB and OKLCH wheels the harmonies are computed in that wheel's terms, but hue shifts and target hues in the list stay in sRGB degrees.")
-                    WheelSwatchPicker(selection: model.hueSpace) { space, remember in
-                        model.chooseWheel(space, remember: remember)
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-                HStack(spacing: 8) {
-                    Text("Targets").font(.subheadline).help("Targets: a color inside the sector around a target counts as on target and is not shifted.")
-                    ResettableSlider(value: $model.harmonySector, range: 0...30, resetValue: 10)
-                        .frame(maxWidth: .infinity)
-                        .help("Double-click to return to ±10°")
-                    Text(model.harmonySector < 0.5 ? "exact" : "±\(Int(model.harmonySector.rounded()))°")
-                        .monospacedDigit()
-                        .frame(width: 40, alignment: .trailing)
-                }
-                HStack(spacing: 12) {
-                    Toggle("Skin tone line", isOn: $model.showSkinTone)
-                        .help("Reference band for skin tones (sRGB hue ≈ 13°–37°). Skin-like colors in the list are marked whether or not the line is shown.")
-                    Toggle("Pixel scope", isOn: $model.showPixelScope)
-                        .help("Shows every pixel of the photo on the wheel as a cloud, like a vectorscope: bright where much of the photo has that hue and saturation. With a graded version or the preview it shows the photo after grading (V).")
-                    Spacer(minLength: 0)
-                }
-                .toggleStyle(.checkbox)
-                .controlSize(.small)
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                Picker("Harmony", selection: $model.harmonyChoice) {
-                    Text("Auto-detect").tag(HarmonyKind?.none)
-                    Divider()
-                    ForEach(HarmonyKind.allCases) { kind in
-                        Text(kind.displayName).tag(HarmonyKind?.some(kind))
-                    }
-                }
-                harmonyRanking(current: fit)
-                if let fit {
-                    HStack {
-                        Text("\(fit.kind.displayName)\(model.harmonyChoice == nil ? " (detected)" : "")")
-                            .font(.headline)
-                        Spacer()
-                        Text(String(format: "fit ±%.0f°", fit.deviation))
-                            .monospacedDigit()
-                            .foregroundStyle(fitColor(fit.deviation))
-                    }
-                    if let after = model.afterHarmony {
-                        HStack {
-                            Text(model.afterImage == nil ? "Predicted after grading" : "After grading")
-                                .font(.subheadline)
-                            Spacer()
-                            Text("fit ±\(Int(after.deviation.rounded()))° (\(signedRounded(after.deviation - fit.deviation, unit: "°")))")
-                                .monospacedDigit()
-                                .foregroundStyle(fitColor(after.deviation))
-                        }
-                    }
-                    HStack {
-                        Text("Target hues (RGB): " + fit.targetRGBHues.map { String(format: "%.0f°", $0) }.joined(separator: " · ")
-                             + (fit.tolerance > 0 ? String(format: " · sector ±%.0f°", fit.tolerance) : " · exact hue"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        if model.harmonyRotationOverride != nil {
-                            Button("Reset Rotation") { model.harmonyRotationOverride = nil }
-                                .controlSize(.small)
-                        }
-                    }
-                } else if !model.markers.isEmpty {
-                    Text("All colors are neutral — no harmony to detect.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            Divider()
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    if !model.seriesPalette.isEmpty {
-                        Toggle("\(model.referenceTitle) palette", isOn: $model.showSeriesReference)
-                            .toggleStyle(.checkbox)
-                            .controlSize(.small)
-                            .help(model.referencePhoto == nil
-                                  ? "Show the shared palette of the series window as diamonds on the wheel and compare this photo's colors with it."
-                                  : "Show the palette of the reference photo as diamonds on the wheel and compare this photo's colors with it.")
-                    }
-                    Spacer(minLength: 0)
-                    Menu {
-                        Button("Open Reference Photo…") { model.presentOpenReferencePanel() }
-                        if let reference = model.referencePhoto {
-                            Button("Remove Reference (\(reference.name))") { model.clearReference() }
-                        }
-                    } label: {
-                        Label(model.referencePhoto?.name ?? "Reference photo", systemImage: "photo.on.rectangle")
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    .menuStyle(.borderlessButton)
-                    .controlSize(.small)
-                    .fixedSize()
-                    .disabled(model.image == nil)
-                    .help("Load a photo whose look you want to match: its colors become the reference palette on the wheel, in the list and for the Color Grading suggestion.")
-                }
-                if model.isSeriesReferenceShown, let seriesFit = model.seriesFit {
-                    seriesFitView(seriesFit, after: model.afterSeriesFit)
-                }
-                ReferencePanelView()
-            }
-        }
-    }
-
-    /// The grading as a list of steps in the order a colorist works: white balance and tone first, then balance and skin, the
-    /// harmony the colors aim at, and the style on top.
-    @ViewBuilder
-    private var gradingTab: some View {
-        @Bindable var model = model
-        VStack(alignment: .leading, spacing: 18) {
-            GradingStep(number: 1, title: "White balance", status: whiteBalanceStatus) {
-                // The sliders come first: the note below changes its height while they move.
-                whiteBalanceSliders
-                whiteBalanceNote()
-            }
-            GradingStep(number: 2, title: "Tone", status: toneStatus) {
-                toneNote()
-            }
-            GradingStep(number: 3, title: "Balance and skin", status: separationStatus) {
-                separationNote()
-                Toggle("Protect skin tones", isOn: $model.protectSkin)
-                    .toggleStyle(.checkbox)
-                    .controlSize(.small)
-                    .help("Skin-like colors keep their hue: the grading suggestions do not aim them at the harmony. Right-click a color to override this for one color. Sand, wood or a red wall can look like skin to this rule of thumb.")
-            }
-            GradingStep(number: 4, title: "Harmony", status: nil) {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("Aim at").help("Harmony: tint toward the harmony's hues. Series / Reference: toward that palette. Separation: turn the background's colors away from the subject's, so the subject stands apart. Tints: strengthen the faint tint each tonal range already has.")
-                        Picker("Aim at", selection: $model.gradingTarget) {
-                            Text("Harmony").tag(AnalysisModel.GradingTarget.harmony)
-                            if model.isSeriesReferenceShown {
-                                Text(model.referenceTitle).tag(AnalysisModel.GradingTarget.series)
-                            }
-                            Text("Separation").tag(AnalysisModel.GradingTarget.separation)
-                            Text("Tints").tag(AnalysisModel.GradingTarget.emphasize)
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                    }
-                    if model.separationFallsBack {
-                        Text(model.separationSubjectMap == nil
-                             ? "Separation needs the subject, which has not been found (yet): the grading aims at the harmony."
-                             : "The subject has no color of its own to stand apart with: the grading aims at the harmony. Lightness can still separate it (a local adjustment in PhotoLab).")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    let blocked = model.separationBlockedChannels
-                    if !blocked.isEmpty {
-                        Text("\(blocked.map(\.displayName).joined(separator: ", ")) is not turned: the subject has colors there too, and a handle turns the whole channel. A local adjustment in PhotoLab can turn the background alone.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    if model.gradingFallsBackToTints {
-                        Text("The colors are nearly neutral, so there is nothing to aim at: the grading strengthens the tints the photo already has.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                if let grading = model.colorGrading {
-                    if let fit = grading.fit {
-                        let asFound = fit.afterAsFound.flatMap { model.gradingAmount > 1 && fit.after > $0 + 0.5 ? $0 : nil }
-                        Text(asFound.map { "Predicted: the colors are \(Int(fit.before.rounded()))° from their target hues now, \(Int(fit.after.rounded()))° after this grading (\(Int($0.rounded()))° at amount 1): the stronger tint costs hue accuracy." }
-                             ?? (fit.after < fit.before - 0.5
-                             ? "Predicted: the colors are \(Int(fit.before.rounded()))° from their target hues now, \(Int(fit.after.rounded()))° after this grading."
-                             : model.gradingStyle != .neutral && fit.after > fit.before + 0.5
-                             ? "Predicted: the colors are \(Int(fit.before.rounded()))° from their target hues now, \(Int(fit.after.rounded()))° with this style: the cast costs hue accuracy."
-                             : "Predicted: no grading brings the colors closer to their target hues."))
-                            .font(.caption)
-                            .foregroundStyle(asFound == nil && fit.after < fit.before - 0.5 ? Color.green : Color.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .help("Weighted mean distance in sRGB hue, from the calibrated model of PhotoLab's Color Grading (see the README).")
-                    }
-                } else {
-                    Text("Needs colors with a harmony.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            GradingStep(number: 5, title: "Style", status: nil) {
-                if let profile = model.contrastProfile {
-                    VStack(alignment: .leading, spacing: 10) {
-                        IntentionContrastSummary(profile: profile, after: model.afterContrastProfile, aims: model.contrastAims)
-                        if !model.contrastAims.isEmpty {
-                            steeringControls
-                        }
-                    }
-                }
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Text("Style").help("A creative direction on top of the harmony: the greys of the shadows and highlights take on a cast of their own, such as warm highlights over cool shadows.")
-                        LivePreviewPicker(selection: model.effectiveStyle,
-                                          items: GradingStyle.allCases.map { ($0, $0.displayName) }) { style, remember in
-                            if remember { model.gradingStyle = style } else { model.withoutRemembering { model.gradingStyle = style } }
-                        }
-                        .frame(maxWidth: .infinity)
-                        .disabled(model.activeSteering != nil)
-                        .help(model.activeSteering != nil ? "Chosen for your intention. Switch off “Steer the grading toward the contrasts of your intention” to choose the style yourself." : "")
-                    }
-                    if model.activeSteering == nil, let hint = model.intentionStyle {
-                        HStack(spacing: 6) {
-                            Image(systemName: "lightbulb")
-                                .foregroundStyle(.secondary)
-                            Text("Your intention says “\(hint.words.joined(separator: ", "))”: \(hint.style.displayName.lowercased())?")
-                                .lineLimit(2)
-                            Spacer(minLength: 0)
-                            Button("Use") { model.gradingStyle = hint.style }
-                                .controlSize(.small)
-                        }
-                        .font(.caption)
-                        .help("Suggested from the words of your Intention; nothing changes until you click Use.")
-                    }
-                }
-                previewControls
-            }
-        }
-    }
-
-    /// The amount of the grading. It stays under the scrolling steps: moving it changes the notes in those steps, and with
-    /// them the height of everything above, so a slider among them would slide away from under the mouse.
-    private var amountBar: some View {
-        @Bindable var model = model
-        return HStack(spacing: 8) {
-            Text("Amount:").help("How strongly the grading is applied: 1 as found, 0 none, 3 about twice the Strong of earlier versions. It scales the tints, the style and what the steering chose; the HSL hue turns follow below 1 but never turn a color past its target. At 1 the colors come as close to their targets as the grading can bring them: more makes the tint stronger, at the cost of hue accuracy. The suggested tints, the target markers and the PhotoLab values follow.")
-            ResettableSlider(value: $model.gradingAmount, range: 0...3, resetValue: 1)
-                .help("Double-click to return to 1")
-            Text(model.gradingAmount.formatted(.number.precision(.fractionLength(2))))
-                .monospacedDigit()
-                .frame(width: 40, alignment: .trailing)
-                .onTapGesture(count: 2) { model.gradingAmount = 1 }
-                .help("Double-click to return to 1")
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 8)
-        .background(.bar)
-        .overlay(alignment: .top) { Divider() }
-    }
-
-    /// Try out another white balance: everything below, the wheel and the preview follow it.
-    private var whiteBalanceSliders: some View {
-        @Bindable var model = model
-        return VStack(alignment: .leading, spacing: 6) {
-            balanceRow("Temperature", value: $model.temperature,
-                       help: "Right is warmer, left is cooler. Steps relative to the photo as it is, no Kelvin values.")
-            balanceRow("Tint", value: $model.tint,
-                       help: "Right is toward magenta, left toward green. Steps relative to the photo as it is, not PhotoLab's values.")
-            HStack(spacing: 8) {
-                Toggle(isOn: $model.isPickingGrey) { Label("Pick Grey", systemImage: "eyedropper") }
-                    .toggleStyle(.button)
-                    .help("Then click something in the photo that should be grey: both sliders are set so that it is")
-                Spacer(minLength: 0)
-                Button("Reset") { model.resetBalance() }
-                    .disabled(!model.isBalanced)
-                    .help("Back to the photo as it is")
-            }
-            .controlSize(.small)
-            if model.isBalanced {
-                Text("This changes the photo in ColorAnalyze only. Set the white balance in PhotoLab too, before the grading.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .disabled(model.image == nil)
-    }
-
-    private func balanceRow(_ name: String, value: Binding<Double>, help: String) -> some View {
-        HStack(spacing: 8) {
-            Text(name)
-                .frame(width: 82, alignment: .leading)
-            ResettableSlider(value: value, range: WhiteBalanceAdjustment.range, resetValue: 0)
-                .accessibilityLabel(name)
-            Text(WhiteBalanceAdjustment.signed(value.wrappedValue))
-                .monospacedDigit()
-                .frame(width: 34, alignment: .trailing)
-                .onTapGesture(count: 2) { value.wrappedValue = 0 }
-        }
-        .help(help + " Double-click to return to 0.")
-    }
-
-    private var whiteBalanceStatus: GradingStepStatus? {
-        switch model.whiteBalance.verdict {
-        case .neutral: .ok
-        case .slight: .warning
-        case .clear: .problem
-        case .unknown: nil
-        }
-    }
-
-    private var toneStatus: GradingStepStatus? {
-        switch model.toneVerdict {
-        case .ok: .ok
-        case .slight: .warning
-        case .clear: .problem
-        case .unknown: nil
-        }
-    }
-
-    private var separationStatus: GradingStepStatus? {
-        switch model.separation?.verdict {
-        case .strong: .ok
-        case .weak: .warning
-        default: nil
-        }
-    }
-
-    /// Clipping, black and white point, and what the grading does to them.
-    @ViewBuilder
-    private func toneNote() -> some View {
-        if let check = model.toneCheck {
-            let soft = model.wantsSoftTones
-            VStack(alignment: .leading, spacing: 6) {
-                Text(check.summary.prefix(1).uppercased() + check.summary.dropFirst()
-                     + (soft ? " · soft tones fit your intention" : ""))
-                    .foregroundStyle(.secondary)
-                ForEach(check.findings(softTones: soft), id: \.kind) { finding in
-                    HStack(alignment: .top, spacing: 6) {
-                        Image(systemName: "exclamationmark.triangle")
-                            .foregroundStyle(finding.severity == .clear ? .red : .orange)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(finding.text)
-                            Text(finding.advice).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                if check.findings(softTones: soft).isEmpty {
-                    Text("Nothing clipped, a real black and white: the tones are ready for color.")
-                        .foregroundStyle(.secondary)
-                }
-                if let after = model.afterToneCheck,
-                   abs(after.blackPoint - check.blackPoint) >= 0.005 || abs(after.whitePoint - check.whitePoint) >= 0.005
-                    || abs(after.blown - check.blown) >= 0.0005 || abs(after.crushed - check.crushed) >= 0.0005 {
-                    let worse = after.verdict(softTones: soft) == .clear && check.verdict(softTones: soft) != .clear
-                        || after.blown > check.blown + 0.005 || after.crushed > check.crushed + 0.01
-                    Text(String(format: "%@: black %.0f → %.0f · white %.0f → %.0f · blown %.1f %% → %.1f %% · crushed %.1f %% → %.1f %%",
-                                model.afterLabel, check.blackPoint * 100, after.blackPoint * 100, check.whitePoint * 100,
-                                after.whitePoint * 100, check.blown * 100, after.blown * 100, check.crushed * 100, after.crushed * 100))
-                        .foregroundStyle(worse ? Color.red : Color.secondary)
-                }
-            }
-            .font(.caption)
-            .fixedSize(horizontal: false, vertical: true)
-            .help("Measured on every other pixel of the photo: a channel at 254.5 of 255 or more is clipped at white, at 0.5 or less at black; black and white point are the OKLab lightness of the darkest and lightest 0.5 %. A grade cannot bring back what is clipped, so tone comes before color. A misty or low-key photo has no black or white for a reason: these are hints.")
-        } else {
-            Text("Measuring…").font(.caption).foregroundStyle(.secondary)
-        }
-    }
-
-    /// Where the preview is less exact than on the measured chart; its switches sit under the photo (VariantStrip).
-    @ViewBuilder
-    private var previewControls: some View {
-        VStack(alignment: .leading, spacing: 6) {
-        if let caveats = model.previewSettings?.modelCaveats, !caveats.isEmpty {
-            HStack(alignment: .top, spacing: 6) {
-                Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("The preview is less exact here than on the measured chart:")
-                    ForEach(caveats, id: \.self) { Text("• " + $0).foregroundStyle(.secondary) }
-                }
-            }
-            .font(.caption)
-            .fixedSize(horizontal: false, vertical: true)
-            .help("The preview follows a model of PhotoLab measured on a chart (see the README). These parts of this suggestion lie outside what was measured or were only roughly fitted. Check them in PhotoLab.")
-        }
-        }
-    }
-
-    /// Everything to set in PhotoLab, in the order of its palettes: Color Grading, Selective Tone, HSL.
-    @ViewBuilder
-    private var photoLabTab: some View {
-        @Bindable var model = model
-        VStack(alignment: .leading, spacing: 22) {
-            if let direction = model.balance.adjustment.directionInPhotoLab {
-                VStack(alignment: .leading, spacing: 6) {
-                    Label("Set the white balance first", systemImage: "eyedropper")
-                        .font(.subheadline.weight(.semibold))
-                    Text(model.balance.greySpot != nil
-                         ? "Click PhotoLab's White Balance eyedropper on the same grey spot, marked with an eyedropper on the photo here. That gives \(direction)."
-                         : "You chose \(direction) here. Set that by eye in PhotoLab, or use its White Balance eyedropper on something grey.")
-                    Text("Do this before the grading: the values below are for the corrected photo, and a preset cannot carry the white balance.")
-                        .foregroundStyle(.secondary)
-                }
-                .font(.caption)
-                .fixedSize(horizontal: false, vertical: true)
-                .help("The steps of the sliders here are no PhotoLab values: PhotoLab corrects the raw data, ColorAnalyze the finished pixels, so the two match by eye and not by number.")
-                Divider()
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("Color Grading")
-                        .font(.subheadline.weight(.semibold))
-                        .help("A starting point, not a recipe: Hue and Saturation of the three wheels are chosen with a model of PhotoLab's Color Grading, measured on a chart (see the README), so that the dominant colors end up as close as possible to their target hues. The Amount in the Grading tab scales the Saturation. Check it in PhotoLab.")
-                    Spacer()
-                    Button("Export Preset…") { model.presentExportPanel(.dxoPreset) }
-                        .controlSize(.small)
-                        .disabled(model.colorGrading == nil)
-                        .help("Save the suggested Color Grading as a DxO PhotoLab preset")
-                }
-                if let grading = model.colorGrading {
-                    ForEach(grading.details, id: \.range) { detail in
-                        gradingRow(detail.range.displayName, hue: detail.tintHue) {
-                            if detail.reason == .tinted {
-                                Text(detail.wheel.saturation > 0
-                                     ? "Hue \(detail.wheel.hue) · Sat \(detail.wheel.saturation)"
-                                         + (detail.wheel.luminance != 0 ? " · Lum \(detail.wheel.luminance)" : "")
-                                     : "Lum \(detail.wheel.luminance)")
-                                    .monospacedDigit()
-                            } else {
-                                Text(reasonText(detail.reason))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    let master = grading.preset.master
-                    gradingRow("Master", hue: master.saturation > 0 ? DxOHue.toSRGB(Double(master.hue)) : nil) {
-                        if master.saturation > 0 {
-                            Text("Hue \(master.hue) · Sat \(master.saturation)")
-                                .monospacedDigit()
-                        } else {
-                            Text("—").foregroundStyle(.secondary)
-                        }
-                    }
-                    gradingRow("Balance", hue: nil) {
-                        Text("\(grading.preset.balance)")
-                            .monospacedDigit()
-                            .foregroundStyle(grading.preset.balance == 0 ? .secondary : .primary)
-                    }
-                } else {
-                    Text("Needs colors with a harmony.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            if model.colorGrading != nil {
-                let light = model.lightPalette
-                if !light.isEmpty {
-                    Divider()
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Light palette")
-                            .font(.subheadline.weight(.semibold))
-                        Text(light.map { "\($0.name) \(signedRounded($0.value, unit: ""))" }.joined(separator: " · "))
-                            .font(.caption)
-                            .monospacedDigit()
-                        Text("Selective Tone and Contrast, set by hand: a Color Grading preset cannot carry them.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                Divider()
-                hslSection
-                let needs = model.localNeeds
-                if !needs.isEmpty {
-                    Divider()
-                    localSection(needs)
-                }
-            }
-        }
-    }
-
-    /// The dot and name of an HSL channel, at the start of a row.
-    @ViewBuilder
-    private func channelLabel(_ channel: DxOChannel) -> some View {
-        Circle()
-            .fill(SRGBColor.fromHSB(h: channel.centerHue ?? 0, s: 0.75, b: 0.95).swiftUIColor)
-            .frame(width: 12, height: 12)
-        Text(channel.displayName)
-            .frame(width: 62, alignment: .leading)
-    }
-
-    /// The colors the photo-wide grading leaves short of their targets, what a local adjustment still has to do, and the
-    /// simplest mask for it.
-    private func localSection(_ needs: [LocalNeed]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Local adjustments")
-                .font(.subheadline.weight(.semibold))
-                .help("The Color Grading wheels and HSL handles serve every color they touch, so these colors cannot get to their targets on their own. A local adjustment in PhotoLab can turn them alone.")
-            ForEach(needs) { need in
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 8) {
-                        channelLabel(need.channel)
-                        Text(localValues(need))
-                            .monospacedDigit()
-                        Text("color \(need.number)")
-                            .foregroundStyle(.secondary)
-                        Spacer(minLength: 0)
-                        Button("Show Mask") {
-                            model.showRegions = true
-                            model.selectedMarkerID = need.id
-                            model.shownMaskID = need.id
-                        }
-                        .controlSize(.small)
-                        .help("Shows the mask on the photo: the color itself stays clear, red is what the mask must keep out, the lines are where to put the mask. A graduated filter also gets a yellow wash on the side it works on, from 100% to 0%.")
-                    }
-                    if let advice = model.maskAdvice[need.id] {
-                        Text(maskText(advice, channel: need.channel))
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.leading, 20)
-                    }
-                }
-                .font(.caption)
-            }
-            Text("In the local adjustment, choose this channel in the HSL wheel (not the white one) and set these values, after this grading. That channel already picks the color: the mask only has to keep out the red areas, so it needs no color or hue selection.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .task(id: model.maskAdviceInputs(for: needs)) { await model.updateMaskAdvice(for: needs) }
-    }
-
-    /// The mask to draw in PhotoLab for a local adjustment, in words.
-    private func maskText(_ advice: LocalMaskAdvice, channel: DxOChannel) -> String {
-        let others = "other \(channel.displayName.lowercased()) pixels"
-        let mask: String
-        switch advice.kind {
-        case .wholePhoto:
-            return "Mask: none needed. Hardly anything else in the photo falls in \(channel.displayName): let the adjustment cover the whole photo (a graduated filter dragged outside the frame, or brush everything)."
-        case .subject:
-            mask = "AI mask on the subject"
-        case .background:
-            mask = "AI mask on the subject, inverted (the background)"
-        case let .gradient(start, end):
-            mask = gradientText(start: start, end: end, aspect: Double(advice.width) / Double(max(1, advice.height)))
-        case let .controlPoint(_, radius):
-            mask = "one Control Point on the marked spot, radius about \(Int((radius * 100).rounded()))% of the long side"
-        }
-        var text = "Mask: \(mask) · covers \(percent(advice.coverage)) of the color, catches \(percent(advice.leak)) of the \(others)"
-        if advice.needsBrush { text += ". No simple mask keeps them out: brush out the red areas still in it" }
-        return text
-    }
-
-    /// A graduated filter in words: the edge it starts from and where it fades out.
-    private func gradientText(start: CGPoint, end: CGPoint, aspect: Double) -> String {
-        // The direction the filter fades toward, true to the photo's shape; y grows downward.
-        let angle = atan2(Double(end.y - start.y), Double(end.x - start.x) * aspect) * 180 / .pi
-        let step = (Int((angle / 45).rounded()) % 8 + 8) % 8
-        let names = ["left edge", "top-left corner", "top", "top-right corner", "right edge", "bottom-right corner", "bottom", "bottom-left corner"]
-        let from = names[step]
-        let fades: String
-        switch step {
-        case 0: fades = "full to \(percent(start.x)), gone at \(percent(end.x)) of the width"
-        case 2: fades = "full to \(percent(start.y)), gone at \(percent(end.y)) of the height"
-        case 4: fades = "full to \(percent(1 - start.x)), gone at \(percent(1 - end.x)) of the width from the right"
-        case 6: fades = "full to \(percent(1 - start.y)), gone at \(percent(1 - end.y)) of the height from the bottom"
-        default: fades = "fading out between the marked lines"
-        }
-        return "graduated filter from the \(from), \(fades)"
-    }
-
-    private func percent(_ value: Double) -> String { "\(Int((min(1, max(0, value)) * 100).rounded()))%" }
-    private func percent(_ value: CGFloat) -> String { percent(Double(value)) }
-
-    /// What a local adjustment should still do for a color.
-    private func localValues(_ need: LocalNeed) -> String {
-        var parts: [String] = []
-        if need.isShort || (need.saturation == nil && abs(need.turn) >= 0.5) { parts.append("Hue \(signedRounded(need.turn, unit: "°"))") }
-        if let saturation = need.saturation { parts.append("Saturation \(signedRounded(saturation, unit: ""))") }
-        return parts.isEmpty ? "shares a handle" : parts.joined(separator: " · ")
-    }
-
-    /// All harmonies by how well they fit the colors as they are, to choose from.
-    @ViewBuilder
-    private func harmonyRanking(current fit: HarmonyFit?) -> some View {
-        let ranking = model.harmonyRanking(space: model.hueSpace)
-        if !ranking.isEmpty {
-            VStack(alignment: .leading, spacing: 1) {
-                ForEach(ranking, id: \.kind) { option in
-                    let selected = option.kind == fit?.kind
-                    Button {
-                        model.harmonyChoice = option.kind
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "checkmark")
-                                .font(.caption2.weight(.bold))
-                                .opacity(selected ? 1 : 0)
-                            Text(option.kind.displayName)
-                            Spacer()
-                            Text(String(format: "±%.0f°", option.deviation))
-                                .monospacedDigit()
-                                .foregroundStyle(fitColor(option.deviation))
-                        }
-                        .font(.caption)
-                        .padding(.vertical, 2)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .help("Every harmony at its best rotation, with how far the colors are from it now. The best one is first, simpler harmonies winning a close call, but the choice is yours.")
-        }
-    }
-
-    /// One line of the Color Grading values: a swatch of the tint, the name, the values.
-    private func gradingRow<Value: View>(_ name: String, hue: Double?, @ViewBuilder value: () -> Value) -> some View {
-        HStack(spacing: 8) {
-            Circle()
-                .fill(hue.map { SRGBColor.fromHSB(h: $0, s: 0.65, b: 0.95).swiftUIColor } ?? Color.clear)
-                .overlay(Circle().strokeBorder(.secondary.opacity(0.5)))
-                .frame(width: 12, height: 12)
-            Text(name)
-                .frame(width: 78, alignment: .leading)
-            value()
-            Spacer()
-        }
-        .font(.caption)
-    }
-
-    /// The HSL palette of PhotoLab, one row per channel: the Hue handle (in degrees on PhotoLab's own ring)
-    /// and, when the intention is steered, the Saturation.
-    @ViewBuilder
-    private var hslSection: some View {
-        let hue = model.effectiveGradingTarget == .emphasize ? [] : model.hslSuggestions
-        let saturation = model.hslSaturations
-        let channels = DxOChannel.allCases.filter { channel in
-            hue.contains { $0.channel == channel } || saturation[channel] != nil
-        }
-        VStack(alignment: .leading, spacing: 8) {
-            Text("HSL: Hue and Saturation per channel")
-                .font(.subheadline.weight(.semibold))
-                .help("Hue: degrees on PhotoLab's own hue ring, converted from the sRGB hue shifts in the list; accurate to a few degrees.\n\nTurn the Hue handle on the outer ring of PhotoLab's HSL wheel by this many degrees, toward the color named after the arrow (red → orange → yellow → green → cyan → blue → purple → magenta is a + turn, counter-clockwise on the ring). Saturation is chosen for the contrasts your intention asks for; Luminance you set by eye.")
-            if model.effectiveGradingTarget == .emphasize {
-                Text("Aim at Harmony" + (model.isSeriesReferenceShown ? " or \(model.referenceTitle)" : "") + " in the Grading tab: there is no hue to turn toward while only the existing tints are strengthened.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if hue.isEmpty {
-                Text("No channel needs a hue shift.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            ForEach(channels, id: \.self) { channel in
-                let suggestion = hue.first { $0.channel == channel }
-                HStack(spacing: 8) {
-                    channelLabel(channel)
-                    if let suggestion {
-                        Text("Hue \(signedRounded(suggestion.hueShift, unit: "°"))"
-                             + (channel.direction(of: suggestion.hueShift).map { " → \($0.displayName.lowercased())" } ?? ""))
-                            .monospacedDigit()
-                    }
-                    if let value = saturation[channel] {
-                        Text("Saturation \(signedRounded(value, unit: ""))")
-                            .monospacedDigit()
-                    }
-                    if let suggestion {
-                        Text("colors " + suggestion.colors.map(String.init).joined(separator: ", "))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .font(.caption)
-                if let suggestion, suggestion.isMixed {
-                    Text("\(channel.displayName): these colors want shifts from \(signedRounded(suggestion.range.lowerBound, unit: "°")) to \(signedRounded(suggestion.range.upperBound, unit: "°")); one handle cannot serve all of them.")
-                        .font(.caption2)
-                        .foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            if !saturation.isEmpty {
-                Text("Saturation comes from your target saturations and the contrasts your intention asks for. Set it in PhotoLab's HSL palette; a Color Grading preset cannot carry it.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private func reasonText(_ reason: ColorGradingSuggestion.Reason) -> String {
-        switch reason {
-        case .tinted: ""
-        case .noColors: "no colors here"
-        case .onTarget: "already on target"
-        case .tooNeutral: "too neutral to tint"
-        }
-    }
-
-    /// The switch that lets the grading follow the intention's contrasts, and what it chose.
-    @ViewBuilder
-    private var steeringControls: some View {
-        @Bindable var model = model
-        VStack(alignment: .leading, spacing: 4) {
-            Toggle("Steer the grading toward the contrasts of your intention", isOn: $model.steerByIntention)
-                .toggleStyle(.checkbox)
-                .controlSize(.small)
-                .help("Chooses the style, an HSL Saturation per channel and, for light–dark, an S-curve or Contrast in the Light palette so that the predicted contrasts come as close as possible to what your intention asks, with the least change. Off: you choose the style yourself and the contrasts are only shown.")
-            if let steering = model.activeSteering {
-                let option = steering.option
-                let saturation = option.saturation.sorted { $0.key.rawValue < $1.key.rawValue }
-                let tone = option.tone
-                let toneParts = [("Blacks", tone.blacks), ("Shadows", tone.shadows), ("Highlights", tone.highlights),
-                                 ("Whites", tone.whites), ("Contrast", tone.contrast)].filter { $0.1 != 0 }
-                let parts = ["style \(option.style.displayName)"]
-                    + (saturation.isEmpty ? [] : ["HSL Saturation " + saturation.map { "\($0.key.displayName) \(signedRounded($0.value, unit: ""))" }.joined(separator: ", ")])
-                    + (toneParts.isEmpty ? [] : [toneParts.map { "\($0.0) \(signedRounded($0.1, unit: ""))" }.joined(separator: ", ")])
-                Text("Chosen for your intention: " + parts.joined(separator: " · ") + ".")
-                    .foregroundStyle(.secondary)
-                let kinds = ContrastProfile.Kind.allCases.filter { steering.after[$0] != nil }
-                let unmet = kinds.filter { kind in
-                    model.contrastAims[kind].map { ContrastProfile.status(of: steering.after[kind] ?? 0, toward: $0.aim) != .met } ?? false
-                }
-                Text((model.gradingAmount == 1 ? "Predicted: " : "Predicted at amount 1: ") + kinds.map { "\($0.displayName) \(Int(((steering.before[$0] ?? 0) * 100).rounded())) → \(Int(((steering.after[$0] ?? 0) * 100).rounded()))" }.joined(separator: " · "))
-                    .foregroundStyle(.secondary)
-                if !unmet.isEmpty {
-                    Text(unmet.map(\.displayName).joined(separator: ", ") + (unmet.count == 1 ? " is" : " are")
-                         + " not fully reachable with Color Grading, HSL Saturation and the Light palette"
-                         + (unmet.contains(.lightDark) ? ": for light–dark, a stronger Tone Curve in PhotoLab goes further." : "."))
-                        .foregroundStyle(.orange)
-                }
-            } else if model.steerByIntention {
-                Text("Finding the grading for your intention…").foregroundStyle(.secondary)
-            }
-        }
-        .font(.caption)
-        .fixedSize(horizontal: false, vertical: true)
-    }
-
-    /// How well the subject stands apart from the background, and what the grading does to it.
-    @ViewBuilder
-    private func separationNote() -> some View {
-        if let check = model.separation, check.verdict != .unknown {
-            let (symbol, tint): (String, Color) = switch check.verdict {
-            case .strong: ("checkmark.circle", .green)
-            case .weak: ("exclamationmark.triangle", .orange)
-            default: ("circle.lefthalf.filled", .secondary)
-            }
-            HStack(alignment: .top, spacing: 6) {
-                Image(systemName: symbol)
-                    .foregroundStyle(tint)
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text("Separation: \(check.verdict.rawValue)")
-                        Spacer(minLength: 0)
-                        SeparationSwatch(color: check.subjectColor, label: "Subject")
-                        SeparationSwatch(color: check.backgroundColor, label: "Background")
-                    }
-                    Text(Self.separationSummary(check))
-                        .foregroundStyle(.secondary)
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(model.separationUsesForeground
-                             ? "Subject: the outlined foreground (\(Self.percent(check.subjectShare)) of the photo)."
-                             : "Subject: where a viewer looks (\(Self.percent(check.subjectShare)) of the photo); no foreground was found to outline.")
-                            .foregroundStyle(.tertiary)
-                        Spacer(minLength: 0)
-                        Button(model.separationUsesForeground ? (model.showForeground ? "Hide" : "Show") : (model.showSaliency ? "Hide" : "Show")) {
-                            if model.separationUsesForeground { model.showForeground.toggle() } else { model.showSaliency.toggle() }
-                        }
-                        .buttonStyle(.link)
-                        .help(model.separationUsesForeground ? "Show the foreground on the photo (F)" : "Show the Subject Map on the photo (M)")
-                    }
-                    if let after = model.afterSeparation {
-                        let better = after.colorContrast > check.colorContrast + 0.005 || abs(after.lightnessContrast) > abs(check.lightnessContrast) + 0.005
-                        let worse = after.colorContrast < check.colorContrast - 0.005 || abs(after.lightnessContrast) < abs(check.lightnessContrast) - 0.005
-                        Text("\(model.afterLabel): color Δ \(Self.points(check.colorContrast)) → \(Self.points(after.colorContrast)) · lightness Δ \(Self.points(abs(check.lightnessContrast))) → \(Self.points(abs(after.lightnessContrast))) · blends in \(Self.percent(check.blendShare)) → \(Self.percent(after.blendShare))")
-                            .foregroundStyle(better && !worse ? Color.green : worse && !better ? Color.red : Color.secondary)
-                    }
-                }
-            }
-            .font(.caption)
-            .fixedSize(horizontal: false, vertical: true)
-            .help("Subject and background from Vision's foreground mask (people, animals, objects), or from the attention map when there is no foreground (show it with the Subject Map, M), compared in OKLab: Δ is the difference of their mean colors × 100, apart from lightness (color) and in lightness. “Blends in” is the share of the subject whose color is common in the background. Colorists set separation, with skin, first; Aim at ▸ Separation turns the background's colors away from the subject's.")
-        }
-    }
-
-    static func points(_ value: Double) -> String { String(format: "%.1f", value * 100) }
-    static func percent(_ value: Double) -> String { "\(Int((value * 100).rounded())) %" }
-
-    static func separationSummary(_ check: SeparationCheck) -> String {
-        let relation = check.relation.map { "The subject is \($0) than the background" } ?? "The subject is much like the background"
-        return "\(relation) (color Δ \(points(check.colorContrast)), lightness Δ \(points(abs(check.lightnessContrast)))); \(percent(check.blendShare)) of it has colors that are common in the background."
-    }
-
-    /// A hint when the nearly neutral parts of the photo lean to a color: grading comes after white balance.
-    @ViewBuilder
-    private func whiteBalanceNote() -> some View {
-        let check = model.whiteBalance
-        if let direction = check.direction, let advice = check.advice {
-            HStack(alignment: .top, spacing: 6) {
-                Image(systemName: "exclamationmark.triangle")
-                    .foregroundStyle(check.verdict == .clear ? .red : .orange)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("\(check.verdict == .clear ? "Clear" : "Slight") \(direction) cast in the grey areas (\(Int((check.neutralShare * 100).rounded())) % of the photo).")
-                    Text("If they should be neutral, correct white balance first: \(advice). Try it with Pick Grey or the sliders.")
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .font(.caption)
-            .fixedSize(horizontal: false, vertical: true)
-            .help("Measured on the largest group of dark to light pixels that share one near-neutral tint. A white wall at sunset is orange for a reason: this is a hint, not a verdict.")
-        } else {
-            Text(check.verdict == .neutral
-                 ? "The grey areas are neutral (\(Int((check.neutralShare * 100).rounded())) % of the photo)."
-                 : "No clear grey area to judge the white balance by. Check something that should be grey yourself.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
     }
 }
 
@@ -1514,8 +585,8 @@ struct HarmonyOverlay: View {
     let markers: [Marker]
     let center: CGPoint
     let radius: CGFloat
-    /// Draws the arc from each color to its target; off when the color markers are hidden, which the arcs start from.
-    var showsShifts = true
+    /// The colors to draw the arc to their target for; nil is all of them.
+    var shiftsOf: Set<Marker.ID>?
     /// Where each marker sits on the wheel when that is not its saturation.
     var reaches: [Double]?
 
@@ -1549,9 +620,9 @@ struct HarmonyOverlay: View {
                 wedges.stroke(.white.opacity(0.95), lineWidth: 1)
             }
 
-            if showsShifts {
             Path { path in
-                for (index, marker) in markers.enumerated() where DxOMapping.harmonyWeight(color: marker.color, share: 1) > 0 {
+                for (index, marker) in markers.enumerated()
+                where shiftsOf?.contains(marker.id) ?? true && DxOMapping.harmonyWeight(color: marker.color, share: 1) > 0 {
                     let hsb = marker.color.hsb
                     let reach = reaches?[index] ?? min(hsb.s, 1.1)
                     // From the color's position to its target's position, along the wheel the harmony lives on.
@@ -1570,7 +641,6 @@ struct HarmonyOverlay: View {
                 }
             }
             .stroke(.black.opacity(0.55), lineWidth: 1.5)
-            }
         }
     }
 }
@@ -1697,23 +767,6 @@ struct AimGaps: View {
     }
 }
 
-/// A small swatch with a label, for the mean colors of subject and background.
-private struct SeparationSwatch: View {
-    let color: SRGBColor
-    let label: String
-
-    var body: some View {
-        HStack(spacing: 3) {
-            RoundedRectangle(cornerRadius: 3)
-                .fill(Color(.sRGB, red: color.r, green: color.g, blue: color.b))
-                .frame(width: 14, height: 14)
-                .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(.primary.opacity(0.2)))
-            Text(label).foregroundStyle(.secondary)
-        }
-        .help("Mean color of the \(label.lowercased()): \(color.hex)")
-    }
-}
-
 /// Itten's contrasts of the photo as bars, with the harmony template's fit as one signal among them: how the hues are
 /// ordered on the wheel says little about how light against dark, warm against cool or vivid against muted the photo is.
 struct ContrastProfileView: View {
@@ -1731,7 +784,6 @@ struct ContrastProfileView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack {
-                Text("Contrasts").font(.subheadline)
                 Spacer()
                 if after != nil {
                     Text("now → \(afterLabel.lowercased())").font(.caption2).foregroundStyle(.secondary)
@@ -1813,49 +865,6 @@ extension ContrastProfileView {
     }
 }
 
-/// What the intention asks of the contrasts, in one line under it: the asked contrasts with their arrows and values.
-struct IntentionContrastSummary: View {
-    let profile: ContrastProfile
-    let after: ContrastProfile?
-    let aims: [ContrastProfile.Kind: (aim: Intention.ContrastAim, words: [String])]
-
-    var body: some View {
-        let kinds = ContrastProfile.Kind.allCases.filter { aims[$0] != nil }
-        if !kinds.isEmpty {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Contrasts for your intention").foregroundStyle(.secondary)
-                FlowingItems(kinds.map { kind in
-                    let aim = aims[kind]!.aim
-                    let now = profile.strength(kind), then = after?.strength(kind)
-                    let status = ContrastProfile.status(of: then ?? now, toward: aim)
-                    return (kind.displayName + (aim == .high ? " ↑ " : " ↓ ")
-                            + "\(Int((now * 100).rounded()))" + (then.map { " → \(Int(($0 * 100).rounded()))" } ?? ""),
-                            ContrastProfileView.color(status))
-                })
-            }
-            .font(.caption)
-            .help("What the words of your intention ask of Itten's contrasts (see Contrasts in the Harmony tab), and where the photo stands: green there, orange half way, red the other way. With the preview on, the second number is the prediction.")
-        }
-    }
-}
-
-/// Short colored items in lines that wrap.
-private struct FlowingItems: View {
-    let items: [(text: String, color: Color)]
-    init(_ items: [(String, Color)]) { self.items = items.map { (text: $0.0, color: $0.1) } }
-
-    var body: some View {
-        Text(items.enumerated().reduce(AttributedString()) { result, element in
-            var piece = AttributedString(element.element.text)
-            piece.foregroundColor = element.element.color
-            var separator = AttributedString(element.offset == 0 ? "" : "  ·  ")
-            separator.foregroundColor = .secondary
-            return result + separator + piece
-        })
-        .fixedSize(horizontal: false, vertical: true)
-    }
-}
-
 /// A strength from 0 to 1 as a filled track, with the strength after grading as a tick.
 private struct ContrastBar: View {
     let value: Double
@@ -1877,40 +886,3 @@ private struct ContrastBar: View {
         }
     }
 }
-
-/// One step of the Grading tab: a number, a title, how it stands, and what belongs to it.
-struct GradingStep<Content: View>: View {
-    typealias Status = GradingStepStatus
-
-    let number: Int
-    let title: String
-    let status: Status?
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text(verbatim: "\(number)")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 18, height: 18)
-                    .background(Circle().fill(Color.accentColor))
-                Text(title).font(.subheadline.weight(.semibold))
-                Spacer(minLength: 0)
-                switch status {
-                case .ok: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                case .warning: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                case .problem: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
-                case nil: EmptyView()
-                }
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                content
-            }
-            .padding(.leading, 26)
-        }
-    }
-}
-
-/// How a step of the Grading tab stands.
-enum GradingStepStatus { case ok, warning, problem }

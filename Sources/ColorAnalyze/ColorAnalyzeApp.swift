@@ -5,7 +5,7 @@ import SwiftUI
 @main
 struct ColorAnalyzeApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @AppStorage(PaneTab.storageKey) private var paneTab: PaneTab = .harmony
+    @AppStorage(PaneTab.storageKey) private var paneTab: PaneTab = .prepare
 
     var body: some Scene {
         Window("ColorAnalyze", id: "main") {
@@ -72,9 +72,9 @@ struct ColorAnalyzeApp: App {
                 Button("Actual Pixels") { delegate.model.zoomToActualPixels() }
                     .keyboardShortcut("1", modifiers: .command)
                 Divider()
-                Button("Show Harmony") { paneTab = .harmony }
+                Button("Show Prepare") { paneTab = .prepare }
                     .keyboardShortcut("1", modifiers: [.command, .option])
-                Button("Show Grading") { paneTab = .grading }
+                Button("Show Look") { paneTab = .look }
                     .keyboardShortcut("2", modifiers: [.command, .option])
                 Button("Show PhotoLab Settings") { paneTab = .photoLab }
                     .keyboardShortcut("3", modifiers: [.command, .option])
@@ -108,7 +108,7 @@ struct ColorAnalyzeApp: App {
                 Toggle("Show Skin Tone Line", isOn: Bindable(delegate.model).showSkinTone)
                 Toggle("Show Pixel Scope", isOn: Bindable(delegate.model).showPixelScope)
                     .keyboardShortcut("v", modifiers: [])
-                Toggle("Pure Hue", isOn: Bindable(delegate.model).pureHue)
+                Toggle("Show Hue Only on the Wheel", isOn: Bindable(delegate.model).pureHue)
                     .keyboardShortcut("h", modifiers: [])
                 Toggle("Protect Skin Tones", isOn: Bindable(delegate.model).protectSkin)
                 Toggle("Show Series Palette", isOn: Bindable(delegate.model).showSeriesReference)

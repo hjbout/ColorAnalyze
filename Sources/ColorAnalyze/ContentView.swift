@@ -25,7 +25,7 @@ enum WorkspaceLayout: String, CaseIterable, Identifiable {
     /// The width of the wheel's pane in the Large Wheel layout: the square that fits above the sliders, as long as the photo
     /// keeps a useful width.
     static func largeWheelWidth(in window: CGSize) -> CGFloat {
-        let photoWidth: CGFloat = 480, underWheel: CGFloat = 104   // the margins, the Saturation row and the Amount bar
+        let photoWidth: CGFloat = 480, underWheel: CGFloat = 84 + ColorWheelView.underWheelHeight   // the margins and the Amount bar
         return max(360, min(window.height - underWheel, window.width - photoWidth))
     }
 }
