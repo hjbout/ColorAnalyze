@@ -31,6 +31,7 @@ extension AnalysisModel {
         markers = state.markers
         selectedMarkerID = state.selected.flatMap { id in state.markers.contains { $0.id == id } ? id : nil }
         hoveredMarkerID = nil
+        recolorMarkers()   // the white balance can have changed since
         updateShares()
         isDirty = true
         showNotice(undoManager?.isRedoing == true ? "Redid \(name)" : "Undid \(name)")
@@ -90,7 +91,7 @@ extension AnalysisModel {
             let found = await Task.detached(priority: .userInitiated) {
                 DominantColorAnalyzer.findMissingColor(in: image.analysis, existing: existing, weights: pixelWeights)
             }.value
-            guard self.image?.url == image.url else { return }
+            guard self.image?.id == image.id else { return }
             guard let found else {
                 showNotice("Every part of the photo is already close to a marker color")
                 return

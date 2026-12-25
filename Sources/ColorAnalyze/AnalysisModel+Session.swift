@@ -24,8 +24,47 @@ extension AnalysisModel {
             reference: referencePhoto?.url.path,
             variants: variants.isEmpty ? nil : variants.map(\.session),
             accents: accentCount == 0 ? nil : accentCount,
-            selection: colorSelection.rawValue
+            selection: colorSelection.rawValue,
+            style: gradingStyle.rawValue,
+            amount: gradingAmount,
+            target: gradingTarget.rawValue,
+            protectSkin: protectSkin,
+            harmonySector: harmonySector,
+            steerByIntention: steerByIntention,
+            temperature: isBalanced ? balance.adjustment.temperature : nil,
+            tint: isBalanced ? balance.adjustment.tint : nil,
+            greyX: (balance.greySpot?.x).map(Double.init),
+            greyY: (balance.greySpot?.y).map(Double.init)
         )
+    }
+
+    /// Takes over the grading choices of a session. What an older session does not have stays as it is.
+    private func restoreGradingChoices(_ session: Session) {
+        let before = carriedChoices
+        if let style = session.style.flatMap(GradingStyle.init(rawValue:)) { gradingStyle = style }
+        if let amount = session.amount { gradingAmount = min(3, max(0, amount)) }
+        if let target = session.target.flatMap(GradingTarget.init(rawValue:)) { gradingTarget = target }
+        if let protect = session.protectSkin { protectSkin = protect }
+        if let sector = session.harmonySector { harmonySector = min(30, max(0, sector)) }
+        if let steer = session.steerByIntention { steerByIntention = steer }
+        choicesBeforeSession = (before, carriedChoices)
+    }
+
+    /// The choices that stay when another photo is opened.
+    private var carriedChoices: CarriedChoices {
+        CarriedChoices(target: gradingTarget, protectSkin: protectSkin, harmonySector: harmonySector, steerByIntention: steerByIntention)
+    }
+
+    /// A session's choices are for its own photo: puts back the ones from before it, except what was changed since.
+    func leaveSessionChoices() {
+        guard let (before, restored) = choicesBeforeSession else { return }
+        choicesBeforeSession = nil
+        withoutRemembering {
+            if gradingTarget == restored.target { gradingTarget = before.target }
+            if protectSkin == restored.protectSkin { protectSkin = before.protectSkin }
+            if harmonySector == restored.harmonySector { harmonySector = before.harmonySector }
+            if steerByIntention == restored.steerByIntention { steerByIntention = before.steerByIntention }
+        }
     }
 
     /// Writes the session as JSON next to the photo.
@@ -40,7 +79,7 @@ extension AnalysisModel {
             isDirty = false
             showNotice("Saved session as \(sidecar.lastPathComponent)")
         } catch {
-            errorMessage = "Could not save the session next to the photo: \(error.localizedDescription)"
+            report("Cannot Save Session", "Could not save the session next to the photo: \(error.localizedDescription)")
         }
     }
 
@@ -50,13 +89,14 @@ extension AnalysisModel {
         do {
             return try Session.read(from: sidecar)
         } catch {
-            errorMessage = "Could not restore the saved session (\(error.localizedDescription)). The photo was analyzed again."
+            report("Cannot Restore Session", "Could not restore the saved session (\(error.localizedDescription)). The photo was analyzed again.")
             return nil
         }
     }
 
     /// Re-creates markers from a saved session. Colors are sampled from the photo again.
     func restore(_ session: Session, photo: URL, graded override: URL?) async {
+        let opened = image?.id   // another photo can be opened while this one is still being restored
         suppressRemembering += 1
         defer { suppressRemembering -= 1 }
         isRestoring = true
@@ -66,11 +106,20 @@ extension AnalysisModel {
         weighting = session.weighting.flatMap(Weighting.init(rawValue:)) ?? .off
         isRestoring = false
         await prepareWeights()
+        guard image?.id == opened else { return }
+        // Before the markers, which take their colors from the photo under this white balance.
+        balance = BalanceState(adjustment: WhiteBalanceAdjustment(temperature: session.temperature ?? 0, tint: session.tint ?? 0))
+        if isBalanced, let x = session.greyX, let y = session.greyY, (0...1).contains(x), (0...1).contains(y) {
+            balance.greySpot = CGPoint(x: x, y: y)
+        }
+        await applyBalance()
+        guard image?.id == opened else { return }
         hueSpace = session.hueSpace.flatMap(HueSpace.init(rawValue:)) ?? .rgb
         intention = session.intention ?? ""
         variants = (session.variants ?? []).compactMap(GradeVariant.init(session:))
         harmonyChoice = session.harmony.flatMap(HarmonyKind.init(rawValue:))
         harmonyRotationOverride = session.harmonyRotation
+        restoreGradingChoices(session)
         markers = session.markers.map { saved in
             let location = CGPoint(x: min(1, max(0, saved.x)), y: min(1, max(0, saved.y)))
             let radius = saved.sampleRadius.map {
@@ -94,7 +143,8 @@ extension AnalysisModel {
         refreshPreview()
 
         if let gradedURL = override ?? session.gradedURL(photoFolder: photo.deletingLastPathComponent()) {
-            await loadGraded(gradedURL, markDirty: false)
+            await loadGraded(gradedURL, for: opened, markDirty: false)
+            guard image?.id == opened else { return }
             if afterImage != nil {
                 compareMode = session.compareMode.flatMap(CompareMode.init(rawValue:)) ?? .split
                 splitPosition = session.splitPosition ?? 0.5
@@ -105,6 +155,7 @@ extension AnalysisModel {
         if let reference = session.reference {
             if let referenceURL = session.referenceURL(photoFolder: photo.deletingLastPathComponent()) {
                 await openReference(referenceURL, keepChoices: true).value
+                guard image?.id == opened else { return }
             } else {
                 missingReference = URL(fileURLWithPath: reference).lastPathComponent
             }
@@ -137,6 +188,7 @@ extension AnalysisModel {
             harmonyIsAutoDetected: harmonyChoice == nil,
             afterHarmony: afterImage == nil ? nil : afterHarmony,
             weighting: isWeighted ? weighting.title : nil,
+            whiteBalance: isBalanced ? balance.adjustment.summary : nil,
             hueSpace: hueSpace,
             showSkinTone: showSkinTone,
             seriesPalette: isSeriesReferenceShown ? seriesPalette : [],
@@ -175,6 +227,7 @@ extension AnalysisModel {
                                                                           aims: contrastAims.mapValues(\.aim)) },
             steering: activeSteering.map { ColorExport.Steering($0) },
             tone: toneCheck.map { ColorExport.Tone($0, softTones: wantsSoftTones) },
+            whiteBalanceAdjustment: .init(image.whiteBalance),
             colors: records
         )
     }
@@ -213,8 +266,7 @@ extension AnalysisModel {
     /// full resolution and saves it in the photo's color space, with its metadata.
     func presentGradedPhotoPanel(_ format: GradedPhotoExport.Format, options: GradedPhotoExport.Options) {
         guard let image else { return }
-        guard var settings = prediction()?.settings else { errorMessage = ReportError.noGrading.localizedDescription; return }
-        settings.amount = previewAmount
+        guard let settings = renderSettings else { report("Cannot Export Photo", ReportError.noGrading.localizedDescription); return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [format.type]
         panel.nameFieldStringValue = image.url.deletingPathExtension().lastPathComponent + " – graded." + format.fileExtension
@@ -223,6 +275,7 @@ extension AnalysisModel {
             + (format.isLossy ? ", quality \(Int((options.quality * 100).rounded()))" : "")
             + ", in the color space of the original and with its metadata."
             + (previewAmount == 1 ? "" : " The preview amount ×\(previewAmount.formatted()) is applied.")
+            + (isBalanced ? " So is your white balance (\(balance.adjustment.summary))." : "")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let source = image.url, data = image.data, graded = settings
         showNotice("Rendering \(url.lastPathComponent)…")
@@ -233,7 +286,7 @@ extension AnalysisModel {
                 }.value
                 showNotice("Exported \(url.lastPathComponent)")
             } catch {
-                errorMessage = "Could not export the graded photo: \(error.localizedDescription)"
+                report("Cannot Export Photo", "Could not export the graded photo: \(error.localizedDescription)")
             }
         }
     }
@@ -246,12 +299,13 @@ extension AnalysisModel {
         panel.directoryURL = (format == .dxoPreset ? DxOLocations.colorGradingPresetsFolder() : nil)
             ?? image.fileURL?.deletingLastPathComponent()
         panel.message = format.panelMessage
+            + (format == .dxoPreset && isBalanced ? " It cannot carry your white balance: set that in PhotoLab first." : "")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try exportColors(to: url, format: format)
             showNotice("Exported \(url.lastPathComponent)")
         } catch {
-            errorMessage = "Could not export \(format.shortName): \(error.localizedDescription)"
+            report("Cannot Export", "Could not export \(format.shortName): \(error.localizedDescription)")
         }
     }
 }

@@ -26,9 +26,9 @@ extension AnalysisModel {
     var contrastRequestKey: Int? {
         guard let image else { return nil }
         var hasher = Hasher()
-        hasher.combine(ObjectIdentifier(image.display))
+        hasher.combine(image.version)
         if let afterImage {
-            hasher.combine(ObjectIdentifier(afterImage.display))
+            hasher.combine(afterImage.id)
         } else if isPreviewActive {
             hasher.combine(suggestionKey)
         }
@@ -38,7 +38,8 @@ extension AnalysisModel {
     /// Measures the contrasts of the photo (once) and of the graded version or the prediction, in the background.
     func refreshContrastProfile() async {
         guard let key = contrastRequestKey, key != contrastKey, let image else { return }
-        let before = contrastProfile
+        let version = image.version
+        let before = contrastVersion == version ? contrastProfile : nil
         let lab = image.analysis.lab
         let graded = afterImage?.analysis.lab
         let plan = afterImage == nil && isPreviewActive ? prediction()?.plan : nil
@@ -51,6 +52,7 @@ extension AnalysisModel {
         contrastProfile = result.0
         afterContrastProfile = result.1
         contrastKey = key
+        contrastVersion = version
     }
 
     // MARK: Tone check
@@ -59,7 +61,8 @@ extension AnalysisModel {
     /// other pixel of the sampling copy (small clipped areas get lost in the analysis copy).
     func refreshToneCheck() async {
         guard let key = contrastRequestKey, key != toneKey, let image else { return }
-        let before = toneCheck
+        let version = image.version
+        let before = toneVersion == version ? toneCheck : nil
         let source = image.sampling
         let graded = afterImage?.sampling
         let plan = afterImage == nil && isPreviewActive ? prediction()?.plan : nil
@@ -77,6 +80,7 @@ extension AnalysisModel {
         toneCheck = result.0
         afterToneCheck = result.1
         toneKey = key
+        toneVersion = version
     }
 
     /// True when the intention asks for soft tones (a low light–dark contrast): a lifted black is then no fault.

@@ -80,6 +80,12 @@ final class SeriesModel {
     /// True when the series differs from what is saved in `fileURL` (or was never saved).
     private(set) var isDirty = false
     @ObservationIgnored private var isRestoring = false
+    /// Photos that are being read or wait for it. They count as part of the series, so they are not added again.
+    @ObservationIgnored private var pending: Set<URL> = []
+    /// The last job that changes the photos; the next one waits for it, so they never work on the same list.
+    @ObservationIgnored private var lastJob: Task<Void, Never>?
+    /// Goes up when the series is replaced or emptied: photos still being read for the old one are dropped.
+    @ObservationIgnored private var generation = 0
 
     /// Wheel the colors are plotted on (RGB or the artist's RYB wheel).
     var hueSpace = HueSpace.rgb {
@@ -168,15 +174,39 @@ final class SeriesModel {
     /// Adds photos (skipping ones already in the series) and returns a task that finishes when they are analyzed.
     @discardableResult
     func add(_ urls: [URL]) -> Task<Void, Never> {
-        let known = Set(items.map(\.url))
+        let known = pending.union(items.map(\.url.standardizedFileURL))
         // Folders stand for the photos in them.
         let photos = ImageFolder.expand(urls)
         if photos.isEmpty, !urls.isEmpty {
             errorMessage = "No photos found. A folder is searched for photos directly in it, not in its subfolders."
         }
-        let new = photos.filter { !known.contains($0) }
-        guard !new.isEmpty else { return Task {} }
-        return Task { await load(new) }
+        let new = photos.filter { !known.contains($0.standardizedFileURL) }
+        guard !new.isEmpty else { return lastJob ?? Task {} }
+        return enqueue(new)
+    }
+
+    private func enqueue(_ urls: [URL]) -> Task<Void, Never> {
+        pending.formUnion(urls.map(\.standardizedFileURL))
+        let generation = generation
+        return afterLastJob { await self.load(urls, generation: generation) }
+    }
+
+    private func afterLastJob(_ job: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+        let previous = lastJob
+        let task = Task {
+            await previous?.value
+            await job()
+        }
+        lastJob = task
+        return task
+    }
+
+    /// Starts over with an empty list.
+    private func clear() {
+        generation += 1
+        pending = []
+        items = []
+        selectedID = nil
     }
 
     func remove(_ id: SeriesItem.ID) {
@@ -187,13 +217,14 @@ final class SeriesModel {
     }
 
     func removeAll() {
-        items = []
-        selectedID = nil
+        clear()
+        isRestoring = false
         markEdited()
         recompute()
     }
 
-    private func load(_ urls: [URL]) async {
+    private func load(_ urls: [URL], generation: Int) async {
+        guard generation == self.generation else { return }
         let count = colorsPerPhoto
         let strength = weighting.strength
         isBusy = true
@@ -220,9 +251,14 @@ final class SeriesModel {
             for await (index, item) in group {
                 loaded[index] = item
                 progressDone += 1
-                enqueue()
+                if generation == self.generation { enqueue() }
             }
         }
+        guard generation == self.generation else {
+            isBusy = false
+            return
+        }
+        pending.subtract(urls.map(\.standardizedFileURL))
         for (url, item) in zip(urls, loaded) {
             if let item { items.append(item) } else { failed.append(url.lastPathComponent) }
         }
@@ -275,7 +311,10 @@ final class SeriesModel {
         isBusy = true
         progressDone = 0
         progressTotal = items.count
-        Task {
+        _ = afterLastJob { [self] in
+            isBusy = true
+            progressDone = 0
+            progressTotal = items.count
             var updated = items
             for index in updated.indices {
                 let item = updated[index]
@@ -296,7 +335,10 @@ final class SeriesModel {
                 }
                 progressDone += 1
             }
-            items = updated
+            // By photo: the list can have changed in the meantime.
+            for fresh in updated {
+                if let index = items.firstIndex(where: { $0.id == fresh.id }) { items[index] = fresh }
+            }
             reportSaliencyFailures()
             recompute()
             isBusy = false
@@ -393,8 +435,7 @@ final class SeriesModel {
             do {
                 let file = try SeriesFile.read(from: url)
                 isRestoring = true
-                items = []
-                selectedID = nil
+                clear()
                 colorsPerPhoto = min(10, max(3, file.colorsPerPhoto))
                 paletteSize = min(12, max(2, file.paletteSize))
                 weighting = file.weighting.flatMap(Weighting.init(rawValue:)) ?? .off
@@ -403,7 +444,9 @@ final class SeriesModel {
                 intention = file.intention ?? ""
                 recompute()
                 let resolved = file.resolvedPhotos(folder: url.deletingLastPathComponent())
-                await load(resolved.found)
+                let generation = generation
+                await enqueue(resolved.found).value
+                guard generation == self.generation else { return }   // replaced or emptied while it was being read
                 isRestoring = false
                 fileURL = url
                 isDirty = !resolved.missing.isEmpty

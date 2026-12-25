@@ -124,6 +124,7 @@ extension AnalysisModel {
             hasher.combine(marker.targetSaturation)
             hasher.combine(marker.referenceIndex)
         }
+        hasher.combine(image?.version)
         hasher.combine(hueSpace.rawValue)
         hasher.combine(harmonySector)
         hasher.combine(isSeriesReferenceShown)

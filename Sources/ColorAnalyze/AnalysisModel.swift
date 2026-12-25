@@ -156,9 +156,21 @@ enum CompareMode: String, CaseIterable, Identifiable {
 
 @Observable @MainActor
 final class AnalysisModel {
+    /// The open photo, under the white balance set by hand.
     var image: LoadedImage?
+    /// The open photo as it was read (the same `id`).
+    @ObservationIgnored var originalImage: LoadedImage?
+    /// The white balance sliders; `image` follows them in the background.
+    var balance = BalanceState()
+    /// True while a click on the photo picks the grey for the white balance.
+    var isPickingGrey = false
+    @ObservationIgnored var balanceTask: Task<Void, Never>?
+    @ObservationIgnored var lastBalanceChange: (slider: String, time: Date)?
     var isAnalyzing = false
-    var errorMessage: String?
+    /// What went wrong, for the alert; its title says which action failed.
+    var problem: (title: String, message: String)?
+    var errorMessage: String? { problem?.message }
+    func report(_ title: String, _ message: String) { problem = (title, message) }
 
     var markers: [Marker] = []
     var selectedMarkerID: Marker.ID? {
@@ -184,15 +196,33 @@ final class AnalysisModel {
 
     /// A creative direction on top of the harmony: warm highlights over cool shadows, or the reverse. Remembered.
     var gradingStyle = (AnalysisModel.remembered("gradingStyle") as String?).flatMap(GradingStyle.init(rawValue:)) ?? .neutral {
-        didSet { if gradingStyle != oldValue { remember(gradingStyle.rawValue, as: "gradingStyle") } }
+        didSet { if gradingStyle != oldValue { remember(gradingStyle.rawValue, as: "gradingStyle"); noteChoice() } }
     }
 
     /// How strongly the whole grading is applied: 0 (none) to 3, 1 as found (Moderate). Remembered.
     var gradingAmount = AnalysisModel.remembered("gradingAmount") ?? 1.0 {
-        didSet { if gradingAmount != oldValue { remember(gradingAmount, as: "gradingAmount") } }
+        didSet { if gradingAmount != oldValue { remember(gradingAmount, as: "gradingAmount"); noteChoice() } }
     }
 
-    var gradingTarget = GradingTarget.harmony
+    var gradingTarget = GradingTarget.harmony {
+        didSet { if gradingTarget != oldValue { noteChoice() } }
+    }
+
+    /// The choices a session brings that would otherwise stay for the next photo.
+    struct CarriedChoices {
+        var target: GradingTarget
+        var protectSkin: Bool
+        var harmonySector: Double
+        var steerByIntention: Bool
+    }
+    /// What the choices were before the open session, and what the session made of them.
+    @ObservationIgnored var choicesBeforeSession: (before: CarriedChoices, restored: CarriedChoices)?
+
+    /// A choice that the session saves was changed. One that is only shown for a moment (hovering over a menu) or that
+    /// comes from a session or the command line is not an edit.
+    private func noteChoice() {
+        if suppressRemembering == 0 { isDirty = true }
+    }
 
     /// True when there is a suggestion, for the menus: they would be rebuilt on every step of a drag if they asked `colorGrading`.
     var hasGrading = false
@@ -222,7 +252,7 @@ final class AnalysisModel {
 
     @ObservationIgnored var predictionCache: (key: Int, settings: GradePreviewSettings?, plan: GradePreview.Plan?)?
 
-    @ObservationIgnored var whiteBalanceCache: (key: String, check: WhiteBalanceCheck)?
+    @ObservationIgnored var whiteBalanceCache: (version: LoadedImage.Version, check: WhiteBalanceCheck)?
 
     @ObservationIgnored var harmonyMemo = HarmonyMemo()
 
@@ -276,8 +306,8 @@ final class AnalysisModel {
     @ObservationIgnored var previewTask: Task<Void, Never>?
     /// The newest settings the preview should show, waiting for the render loop.
     @ObservationIgnored var pendingPreview: (image: LoadedImage, settings: GradePreviewSettings)?
-    /// The photo decoded for the preview, kept so a render only pays for the grading.
-    @ObservationIgnored var previewSource: (image: CGImage, buffer: PixelBuffer)?
+    /// The photo as it was read, decoded for the preview and the white balance (see `displayBuffer(of:)`).
+    @ObservationIgnored var displaySource: (photo: UUID, buffer: PixelBuffer)?
 
     /// The window's undo manager (Edit ▸ Undo / Redo, ⌘Z / ⇧⌘Z); handed over by the main view.
     @ObservationIgnored weak var undoManager: UndoManager? {
@@ -367,7 +397,7 @@ final class AnalysisModel {
     /// How wide the harmony's targets are: a color inside the sector counts as on target. Remembered.
     /// Half-width of the sector in degrees (0 = exact hue).
     var harmonySector: Double = AnalysisModel.remembered("harmonySectorDegrees") ?? 10 {
-        didSet { if harmonySector != oldValue { remember(harmonySector, as: "harmonySectorDegrees") } }
+        didSet { if harmonySector != oldValue { remember(harmonySector, as: "harmonySectorDegrees"); noteChoice() } }
     }
 
     var hueSpace = (AnalysisModel.remembered("hueSpace") as String?).flatMap(HueSpace.init(rawValue:)) ?? .rgb {
@@ -442,16 +472,20 @@ final class AnalysisModel {
     /// The same mask at the sampling size, sharp enough to show over the photo.
     @ObservationIgnored var foregroundDisplayMask: (values: [Float], width: Int, height: Int)?
     var foregroundMaskChecked = false
-    @ObservationIgnored var foregroundMaskTask: Task<Void, Never>?
+    @ObservationIgnored var foregroundMaskTask: (photo: UUID, task: Task<Void, Never>)?
     /// How well the subject stands apart from the background, and the same after grading (graded version or preview).
     var separation: SeparationCheck?
     var afterSeparation: SeparationCheck?
     @ObservationIgnored var separationKey: Int?
+    /// The photo and white balance that the measurements of the photo itself belong to.
+    @ObservationIgnored var separationVersion: LoadedImage.Version?
+    @ObservationIgnored var contrastVersion: LoadedImage.Version?
+    @ObservationIgnored var toneVersion: LoadedImage.Version?
     /// Itten's contrasts of the photo, and the same after grading (graded version or preview).
     var contrastProfile: ContrastProfile?
     /// Lets the grading follow the contrasts the intention asks for (style, HSL Saturation). Remembered.
     var steerByIntention = AnalysisModel.remembered("steerByIntention") ?? false {
-        didSet { if steerByIntention != oldValue { remember(steerByIntention, as: "steerByIntention") } }
+        didSet { if steerByIntention != oldValue { remember(steerByIntention, as: "steerByIntention"); noteChoice() } }
     }
     /// The option chosen for the intention, and what it was chosen for.
     var steering: ContrastSteering.Result?
@@ -606,6 +640,11 @@ final class AnalysisModel {
 
     // MARK: Loading & analysis
 
+    /// Counts what was asked for, so that a slow file does not replace the one that was chosen after it.
+    @ObservationIgnored private var openRequest = 0
+    @ObservationIgnored private var gradedRequest = 0
+    @ObservationIgnored var referenceRequest = 0
+
     func presentOpenPanel(graded: Bool = false) {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]
@@ -641,12 +680,19 @@ final class AnalysisModel {
     func open(graded: URL? = nil, weighting weightingOverride: Weighting? = nil,
               load: @escaping @Sendable () throws -> LoadedImage) -> Task<Void, Never> {
         isAnalyzing = true
+        openRequest += 1
+        let request = openRequest
         return Task {
             do {
                 let loaded = try await Task.detached(priority: .userInitiated) {
                     try load()
                 }.value
+                guard request == openRequest else { return }
                 image = loaded
+                originalImage = loaded
+                balance = BalanceState()
+                lastBalanceChange = nil
+                isPickingGrey = false
                 if let url = loaded.fileURL { noteRecent(url) }
                 undoManager?.removeAllActions(withTarget: self)
                 afterImage = nil
@@ -674,6 +720,7 @@ final class AnalysisModel {
                 saliencyOverlay = nil
                 setWeights(nil)
                 compareMode = .split
+                leaveSessionChoices()
                 gradingAmount = 1   // every new photo starts with the grading as found
                 // Every new photo starts on the Harmony tab, whatever tab was open before.
                 UserDefaults.standard.set(PaneTab.harmony.rawValue, forKey: PaneTab.storageKey)
@@ -682,42 +729,52 @@ final class AnalysisModel {
                 if showForeground { refreshForegroundOverlay() }
                 if let url = loaded.fileURL, let session = savedSession(for: url) {
                     await restore(session, photo: url, graded: graded)
+                    guard image?.id == loaded.id else { return }
                     if let weightingOverride, weightingOverride != weighting {
                         setWeighting(weightingOverride)
                         await runAnalysis(markDirty: true)
                     }
                 } else {
-                    // A photo without a saved session starts neutral; a restored session keeps the style as it was.
+                    // A photo without a saved session starts neutral; a restored session brings its own style.
                     gradingStyle = .neutral
                     if let weightingOverride { setWeighting(weightingOverride) }
                     await runAnalysis(markDirty: false)
-                    if let graded { await loadGraded(graded, markDirty: false) }
+                    if let graded { await loadGraded(graded, for: loaded.id, markDirty: false) }
                 }
+                guard image?.id == loaded.id else { return }
                 // The markers of the previous photo must not come back on this one.
                 undoManager?.removeAllActions(withTarget: self)
             } catch {
+                guard request == openRequest else { return }
                 isAnalyzing = false
-                errorMessage = error.localizedDescription
+                report("Cannot Open Photo", error.localizedDescription)
             }
         }
     }
 
-    func openGraded(_ url: URL) {
-        guard image != nil else { return }
-        Task { await loadGraded(url, markDirty: true) }
+    @discardableResult
+    func openGraded(_ url: URL, load: @escaping @Sendable (URL) throws -> LoadedImage = { try ImageLoader.load(url: $0) }) -> Task<Void, Never> {
+        guard let image else { return Task {} }
+        return Task { await loadGraded(url, for: image.id, markDirty: true, load: load) }
     }
 
-    func loadGraded(_ url: URL, markDirty: Bool) async {
+    /// Loads the graded version of `photo` (the `id` of the open photo). When another photo or another graded version was
+    /// chosen by the time it is read, it is dropped.
+    func loadGraded(_ url: URL, for photo: UUID?, markDirty: Bool,
+                    load: @escaping @Sendable (URL) throws -> LoadedImage = { try ImageLoader.load(url: $0) }) async {
+        gradedRequest += 1
+        let request = gradedRequest
         do {
-            afterImage = try await Task.detached(priority: .userInitiated) {
-                try ImageLoader.load(url: url)
-            }.value
+            let graded = try await Task.detached(priority: .userInitiated) { try load(url) }.value
+            guard image?.id == photo, request == gradedRequest else { return }
+            afterImage = graded
             compareMode = .split
             splitPosition = 0.5
             showPreview = false   // the graded version is the real thing; the divider is theirs now
             if markDirty { isDirty = true }
         } catch {
-            errorMessage = error.localizedDescription
+            guard image?.id == photo, request == gradedRequest else { return }
+            report("Cannot Open Graded Version", error.localizedDescription)
         }
     }
 
@@ -746,11 +803,12 @@ final class AnalysisModel {
         let accents = accentCount
         let selection = colorSelection
         await prepareWeights()
+        guard self.image?.id == image.id else { return }
         let pixelWeights = weights
         let found = await Task.detached(priority: .userInitiated) {
             DominantColorAnalyzer.analyze(image.analysis, count: count, accents: accents, weights: pixelWeights, selection: selection)
         }.value
-        guard self.image?.url == image.url else { return }
+        guard self.image?.id == image.id else { return }
         // A new analysis replaces hand-placed markers; Undo brings them back. Opening a photo is not undoable.
         if markDirty, !markers.isEmpty { registerMarkerUndo("Re-analyze") }
         markers = found.map {
@@ -784,7 +842,10 @@ final class AnalysisModel {
 
     /// Computes the pixel weights for the current weighting (detecting the subject if needed).
     func prepareWeights() async {
-        guard weighting != .off, let map = await ensureSaliency() else {
+        let photo = image?.id
+        let map = weighting == .off ? nil : await ensureSaliency()
+        guard image?.id == photo else { return }   // the weights belong to another photo now
+        guard weighting != .off, let map else {
             setWeights(nil)
             return
         }
@@ -796,21 +857,21 @@ final class AnalysisModel {
     /// just says nothing); the weighting reports it.
     func ensureSaliency(reportsFailure: Bool = true) async -> [Float]? {
         if let saliency { return saliency }
-        guard let image else { return nil }
+        guard let image, let display = originalImage?.display else { return nil }
         guard !saliencyFailed else {
-            if reportsFailure { errorMessage = Self.saliencyFailureMessage }
+            if reportsFailure { report("No Subject Found", Self.saliencyFailureMessage) }
             return nil
         }
         let (width, height) = (image.analysis.width, image.analysis.height)
         let map = await Task.detached(priority: .userInitiated) {
-            try? Saliency.attentionMap(for: image.display, width: width, height: height)
+            try? Saliency.attentionMap(for: display, width: width, height: height)
         }.value
-        guard self.image?.url == image.url else { return nil }
+        guard self.image?.id == image.id else { return nil }
         if let map {
             saliency = map
         } else {
             saliencyFailed = true
-            if reportsFailure { errorMessage = Self.saliencyFailureMessage }
+            if reportsFailure { report("No Subject Found", Self.saliencyFailureMessage) }
         }
         return map
     }

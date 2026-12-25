@@ -19,10 +19,10 @@ extension AnalysisModel {
     func pixelScopeRequest(after: Bool) -> PixelScopeRequest? {
         guard showPixelScope, let image else { return nil }
         var hasher = Hasher()
-        hasher.combine(ObjectIdentifier(image.display))
+        hasher.combine(image.version)
         hasher.combine(hueSpace)
         if after, let afterImage {
-            hasher.combine(ObjectIdentifier(afterImage.display))
+            hasher.combine(afterImage.id)
             return PixelScopeRequest(key: hasher.finalize(), buffer: afterImage.sampling, space: hueSpace, plan: nil)
         }
         if after, isPreviewActive, let plan = prediction()?.plan {

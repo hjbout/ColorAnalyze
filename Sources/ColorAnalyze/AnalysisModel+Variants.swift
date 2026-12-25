@@ -135,7 +135,7 @@ extension AnalysisModel {
     /// Changes whenever a variant's preview has to be made again: the photo, the markers, a variant, the size.
     var variantPreviewKey: Int {
         var hasher = Hasher()
-        hasher.combine(image?.url)
+        hasher.combine(image?.version)
         hasher.combine(markersKey)
         hasher.combine(variantGridSize)
         for variant in variants {

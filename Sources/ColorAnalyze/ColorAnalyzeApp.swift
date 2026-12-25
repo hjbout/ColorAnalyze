@@ -90,6 +90,11 @@ struct ColorAnalyzeApp: App {
                     .keyboardShortcut("r")
                     .disabled(delegate.model.image == nil)
                 Divider()
+                Toggle("Pick Grey for White Balance", isOn: Bindable(delegate.model).isPickingGrey)
+                    .disabled(delegate.model.image == nil)
+                Button("Reset White Balance") { delegate.model.resetBalance() }
+                    .disabled(!delegate.model.isBalanced)
+                Divider()
                 Picker("Find Colors By", selection: Bindable(delegate.model).colorSelection) {
                     ForEach(ColorSelection.allCases) { Text($0.title).tag($0) }
                 }
@@ -393,7 +398,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             }
             if let gradingAmount { model.withoutRemembering { model.gradingAmount = gradingAmount } }
             if let gradingStyle { model.withoutRemembering { model.gradingStyle = gradingStyle } }
-            if let gradingTarget { model.gradingTarget = gradingTarget }
+            if let gradingTarget { model.withoutRemembering { model.gradingTarget = gradingTarget } }
+            // Again, because a saved session brings its own.
+            if let sector { model.withoutRemembering { model.harmonySector = sector } }
+            if let protectSkin { model.withoutRemembering { model.protectSkin = protectSkin } }
             if let steer { model.withoutRemembering { model.steerByIntention = steer } }
             // The subject map, for the separation check and the Separation aim; the window detects it by itself.
             if hasExports, openedPhoto != nil {

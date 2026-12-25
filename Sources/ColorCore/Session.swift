@@ -100,6 +100,25 @@ public struct Session: Codable, Sendable, Equatable {
     public var intention: String?
     /// Absolute path of the reference photo whose palette the photo is aimed at, if one was loaded.
     public var reference: String?
+    /// The grading choices; all nil in sessions of before they were saved.
+    /// `GradingStyle` raw value.
+    public var style: String?
+    /// How strongly the grading is applied (1 = as found).
+    public var amount: Double?
+    /// `GradingTarget` raw value: what the grading aims at.
+    public var target: String?
+    /// True when skin-like colors are protected by themselves.
+    public var protectSkin: Bool?
+    /// Half-width of the harmony's targets in degrees.
+    public var harmonySector: Double?
+    /// True when the grading follows the contrasts the intention asks for.
+    public var steerByIntention: Bool?
+    /// White balance set by hand, in steps (see `WhiteBalanceAdjustment`); nil = as the photo is.
+    public var temperature: Double?
+    public var tint: Double?
+    /// Where the grey was picked, normalized with a top-left origin; nil when the sliders were set by hand.
+    public var greyX: Double?
+    public var greyY: Double?
     /// Pinned grading variants, in the order they were pinned; nil = none.
     public var variants: [Variant]?
 
@@ -107,7 +126,20 @@ public struct Session: Codable, Sendable, Equatable {
                 weighting: String? = nil, markers: [Marker], harmony: String? = nil, harmonyRotation: Double? = nil,
                 hueSpace: String? = nil, compareMode: String? = nil, splitPosition: Double? = nil,
                 intention: String? = nil, reference: String? = nil, variants: [Variant]? = nil,
-                accents: Int? = nil, selection: String? = nil) {
+                accents: Int? = nil, selection: String? = nil, style: String? = nil, amount: Double? = nil,
+                target: String? = nil, protectSkin: Bool? = nil, harmonySector: Double? = nil,
+                steerByIntention: Bool? = nil, temperature: Double? = nil, tint: Double? = nil,
+                greyX: Double? = nil, greyY: Double? = nil) {
+        self.temperature = temperature
+        self.tint = tint
+        self.greyX = greyX
+        self.greyY = greyY
+        self.style = style
+        self.amount = amount
+        self.target = target
+        self.protectSkin = protectSkin
+        self.harmonySector = harmonySector
+        self.steerByIntention = steerByIntention
         self.accents = accents
         self.selection = selection
         self.savedAt = savedAt

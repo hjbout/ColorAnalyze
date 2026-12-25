@@ -143,6 +143,20 @@ public struct ColorExport: Codable, Sendable, Equatable {
     /// What the photo should feel like, as noted before choosing a harmony; nil when empty.
     public var intention: String?
     public var harmony: Harmony?
+    /// White balance set by hand in ColorAnalyze: all colors are the photo's with this applied. nil = as the photo is.
+    public var whiteBalanceAdjustment: Adjustment?
+
+    public struct Adjustment: Codable, Sendable, Equatable {
+        /// Relative steps, −100…100 (+ = warmer, + = toward magenta); no Kelvin or PhotoLab values.
+        public var temperature: Int
+        public var tint: Int
+
+        public init?(_ adjustment: WhiteBalanceAdjustment) {
+            guard !adjustment.isNeutral else { return nil }
+            temperature = Int(adjustment.temperature.rounded())
+            tint = Int(adjustment.tint.rounded())
+        }
+    }
     /// Color cast of the nearly neutral parts of the photo; nil when it could not be judged.
     public var whiteBalance: WhiteBalance?
     /// How well the subject stands apart from the background; nil when there is no subject map.
@@ -284,7 +298,8 @@ public struct ColorExport: Codable, Sendable, Equatable {
     public init(photo: String, graded: String? = nil, exportedAt: Date = Date(), weighting: String? = nil,
                 intention: String? = nil, harmony: Harmony? = nil, whiteBalance: WhiteBalance? = nil,
                 separation: Separation? = nil, contrasts: [String: Contrast]? = nil, steering: Steering? = nil,
-                tone: Tone? = nil, colors: [ColorRecord]) {
+                tone: Tone? = nil, whiteBalanceAdjustment: Adjustment? = nil, colors: [ColorRecord]) {
+        self.whiteBalanceAdjustment = whiteBalanceAdjustment
         self.photo = photo
         self.graded = graded
         self.exportedAt = exportedAt

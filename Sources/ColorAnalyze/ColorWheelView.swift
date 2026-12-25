@@ -440,7 +440,7 @@ struct ColorWheelView: View {
         // Here, and not in the Grading tab: the steering changes the preview, also while that tab is not on screen.
         .task(id: model.steeringRequestKey) { if await model.settled() { await model.refreshSteering() } }
         // The subject map is detected for the separation check whether or not the colors are weighted.
-        .task(id: model.image?.url) { await model.prepareSubject() }
+        .task(id: model.image?.id) { await model.prepareSubject() }
         .task(id: model.separationRequestKey) { if await model.settled() { await model.refreshSeparation() } }
         .task(id: model.contrastRequestKey) {
             guard await model.settled() else { return }
@@ -721,6 +721,8 @@ struct ColorWheelView: View {
         @Bindable var model = model
         VStack(alignment: .leading, spacing: 18) {
             GradingStep(number: 1, title: "White balance", status: whiteBalanceStatus) {
+                // The sliders come first: the note below changes its height while they move.
+                whiteBalanceSliders
                 whiteBalanceNote()
             }
             GradingStep(number: 2, title: "Tone", status: toneStatus) {
@@ -849,6 +851,48 @@ struct ColorWheelView: View {
         .overlay(alignment: .top) { Divider() }
     }
 
+    /// Try out another white balance: everything below, the wheel and the preview follow it.
+    private var whiteBalanceSliders: some View {
+        @Bindable var model = model
+        return VStack(alignment: .leading, spacing: 6) {
+            balanceRow("Temperature", value: $model.temperature,
+                       help: "Right is warmer, left is cooler. Steps relative to the photo as it is, no Kelvin values.")
+            balanceRow("Tint", value: $model.tint,
+                       help: "Right is toward magenta, left toward green. Steps relative to the photo as it is, not PhotoLab's values.")
+            HStack(spacing: 8) {
+                Toggle(isOn: $model.isPickingGrey) { Label("Pick Grey", systemImage: "eyedropper") }
+                    .toggleStyle(.button)
+                    .help("Then click something in the photo that should be grey: both sliders are set so that it is")
+                Spacer(minLength: 0)
+                Button("Reset") { model.resetBalance() }
+                    .disabled(!model.isBalanced)
+                    .help("Back to the photo as it is")
+            }
+            .controlSize(.small)
+            if model.isBalanced {
+                Text("This changes the photo in ColorAnalyze only. Set the white balance in PhotoLab too, before the grading.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .disabled(model.image == nil)
+    }
+
+    private func balanceRow(_ name: String, value: Binding<Double>, help: String) -> some View {
+        HStack(spacing: 8) {
+            Text(name)
+                .frame(width: 82, alignment: .leading)
+            ResettableSlider(value: value, range: WhiteBalanceAdjustment.range, resetValue: 0)
+                .accessibilityLabel(name)
+            Text(WhiteBalanceAdjustment.signed(value.wrappedValue))
+                .monospacedDigit()
+                .frame(width: 34, alignment: .trailing)
+                .onTapGesture(count: 2) { value.wrappedValue = 0 }
+        }
+        .help(help + " Double-click to return to 0.")
+    }
+
     private var whiteBalanceStatus: GradingStepStatus? {
         switch model.whiteBalance.verdict {
         case .neutral: .ok
@@ -941,6 +985,21 @@ struct ColorWheelView: View {
     private var photoLabTab: some View {
         @Bindable var model = model
         VStack(alignment: .leading, spacing: 22) {
+            if let direction = model.balance.adjustment.directionInPhotoLab {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("Set the white balance first", systemImage: "eyedropper")
+                        .font(.subheadline.weight(.semibold))
+                    Text(model.balance.greySpot != nil
+                         ? "Click PhotoLab's White Balance eyedropper on the same grey spot, marked with an eyedropper on the photo here. That gives \(direction)."
+                         : "You chose \(direction) here. Set that by eye in PhotoLab, or use its White Balance eyedropper on something grey.")
+                    Text("Do this before the grading: the values below are for the corrected photo, and a preset cannot carry the white balance.")
+                        .foregroundStyle(.secondary)
+                }
+                .font(.caption)
+                .fixedSize(horizontal: false, vertical: true)
+                .help("The steps of the sliders here are no PhotoLab values: PhotoLab corrects the raw data, ColorAnalyze the finished pixels, so the two match by eye and not by number.")
+                Divider()
+            }
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text("Color Grading")
@@ -1334,18 +1393,18 @@ struct ColorWheelView: View {
                 Image(systemName: "exclamationmark.triangle")
                     .foregroundStyle(check.verdict == .clear ? .red : .orange)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("\(check.verdict == .clear ? "Clear" : "Slight") \(direction) cast in the neutral areas (\(Int((check.neutralShare * 100).rounded())) % of the photo).")
-                    Text("If they should be neutral, correct white balance first: \(advice). In PhotoLab, click the White Balance eyedropper on something that should be grey, then analyze the exported result.")
+                    Text("\(check.verdict == .clear ? "Clear" : "Slight") \(direction) cast in the grey areas (\(Int((check.neutralShare * 100).rounded())) % of the photo).")
+                    Text("If they should be neutral, correct white balance first: \(advice). Try it with Pick Grey or the sliders.")
                         .foregroundStyle(.secondary)
                 }
             }
             .font(.caption)
             .fixedSize(horizontal: false, vertical: true)
-            .help("Measured on the nearly neutral pixels (OKLab chroma below 0.035). A white wall at sunset is orange for a reason: this is a hint, not a verdict.")
+            .help("Measured on the largest group of dark to light pixels that share one near-neutral tint. A white wall at sunset is orange for a reason: this is a hint, not a verdict.")
         } else {
             Text(check.verdict == .neutral
-                 ? "The neutral areas are neutral (\(Int((check.neutralShare * 100).rounded())) % of the photo)."
-                 : "Too few neutral areas to judge the white balance.")
+                 ? "The grey areas are neutral (\(Int((check.neutralShare * 100).rounded())) % of the photo)."
+                 : "No clear grey area to judge the white balance by. Check something that should be grey yourself.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

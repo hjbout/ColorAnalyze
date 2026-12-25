@@ -64,8 +64,14 @@ extension AnalysisModel {
     /// What the preview image applies; nil while it is off or when there is nothing to suggest yet. Changes with the
     /// markers, the harmony, the strength and the aim, and the preview follows.
     var previewSettings: GradePreviewSettings? {
-        guard showPreview, var settings = prediction()?.settings else { return nil }
+        showPreview ? renderSettings : nil
+    }
+
+    /// The suggestion and the white balance set by hand, for rendering the photo as it was read (preview and export).
+    var renderSettings: GradePreviewSettings? {
+        guard let image, var settings = prediction()?.settings else { return nil }
         settings.amount = previewAmount
+        settings.whiteBalance = image.whiteBalance
         return settings
     }
 
@@ -93,13 +99,13 @@ extension AnalysisModel {
     /// Renders the preview in the background. While a render runs, newer requests wait and only the newest is rendered
     /// next, so a drag shows a stream of frames that keeps up with it instead of one frame once it rests.
     func refreshPreview() {
-        guard showPreview, afterImage == nil, let image, let settings = previewSettings else {
+        guard showPreview, afterImage == nil, let original = originalImage, let settings = previewSettings else {
             pendingPreview = nil
             previewImage = nil
-            if self.image == nil { previewSource = nil }
+            if self.image == nil { displaySource = nil }
             return
         }
-        pendingPreview = (image, settings)
+        pendingPreview = (original, settings)
         guard previewTask == nil else { return }   // the running loop picks it up
         previewTask = Task { await renderPendingPreviews() }
     }
@@ -107,21 +113,12 @@ extension AnalysisModel {
     private func renderPendingPreviews() async {
         while let (image, settings) = pendingPreview {
             pendingPreview = nil
-            let buffer: PixelBuffer
-            if let source = previewSource, source.image === image.display {
-                buffer = source.buffer
-            } else {
-                let display = image.display
-                buffer = await Task.detached(priority: .userInitiated) {
-                    PixelBuffer(image: display, maxDimension: max(display.width, display.height))
-                }.value
-                previewSource = (display, buffer)
-            }
+            let buffer = await displayBuffer(of: image)
             let rendered = await Task.detached(priority: .userInitiated) {
                 GradePreview.render(buffer, settings: settings)
             }.value
             // Shown unless the preview was switched off or the photo changed in the meantime.
-            if showPreview, afterImage == nil, self.image?.display === image.display { previewImage = rendered }
+            if showPreview, afterImage == nil, self.image?.id == image.id { previewImage = rendered }
         }
         previewTask = nil
     }

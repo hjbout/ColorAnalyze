@@ -19,6 +19,9 @@ public struct GradePreviewSettings: Sendable, Equatable {
         var isNeutral: Bool { saturation == 0 && luminance == 0 }
     }
 
+    /// White balance set by hand, before everything else. Neutral wherever the settings are applied to colors that have it
+    /// already (the markers, the analysis buffers); set where the photo is read from its file (preview, export).
+    public var whiteBalance = WhiteBalanceAdjustment()
     public var shadows = Tint()
     public var midtones = Tint()
     public var highlights = Tint()
@@ -73,7 +76,7 @@ public struct GradePreviewSettings: Sendable, Equatable {
     /// True when a slider of the Light palette is moved.
     public var hasTone: Bool { toneSliders.contains { $0 != 0 } || contrast != 0 }
 
-    /// True when applying the settings would change nothing.
+    /// True when the grading would change nothing (the white balance is not part of it).
     public var isIdentity: Bool {
         [shadows, midtones, highlights, master].allSatisfy { $0.isNeutral } && !hasTone
             && hueShifts.values.allSatisfy { abs($0) < 0.01 }
@@ -100,6 +103,8 @@ public enum GradePreview {
         let toneGrid: [Float]
         /// Contrast: the new value of each channel as a function of its value (fine grid), empty without Contrast.
         let contrastGrid: [Float]
+        /// White balance: the factor of each channel; nil when neutral.
+        let whiteBalanceGains: SIMD3<Float>?
         let hasWheels: Bool
         let hasHueShift: Bool
         let hasHSLScale: Bool
@@ -127,6 +132,7 @@ public enum GradePreview {
         static let negativeLuminanceGain: Float = 0.93
 
         public init(_ settings: GradePreviewSettings) {
+            whiteBalanceGains = settings.whiteBalance.isNeutral ? nil : settings.whiteBalance.gains
             let wheels = [settings.shadows, settings.midtones, settings.highlights, settings.master]
             func vector(_ tint: GradePreviewSettings.Tint) -> SIMD3<Float> {
                 guard tint.saturation != 0 else { return .zero }
@@ -292,7 +298,7 @@ public enum GradePreview {
 
         /// The graded OKLab color of a pixel given as OKLab.
         public func apply(_ lab: SIMD3<Float>) -> SIMD3<Float> {
-            guard hasWheels || hasHueShift || hasHSLScale || !toneGrid.isEmpty || !contrastGrid.isEmpty else { return lab }
+            guard whiteBalanceGains != nil || hasWheels || hasHueShift || hasHSLScale || !toneGrid.isEmpty || !contrastGrid.isEmpty else { return lab }
             return ColorMath.linearToOKLab(applyLinear(linear: ColorMath.okLabToLinear(lab), lab: lab))
         }
 
@@ -300,7 +306,8 @@ public enum GradePreview {
         public func applyLinear(linear input: SIMD3<Float>, lab inputLab: SIMD3<Float>) -> SIMD3<Float> {
             var linear = input
             // The hue turn and HSL rebuild the pixel from its OKLab color, so they need it as the steps before them left it.
-            let changedBeforeHue = !toneGrid.isEmpty || !contrastGrid.isEmpty
+            let changedBeforeHue = whiteBalanceGains != nil || !toneGrid.isEmpty || !contrastGrid.isEmpty
+            if let whiteBalanceGains { linear *= whiteBalanceGains }
             if !toneGrid.isEmpty { linear = toned(linear) }
             if !contrastGrid.isEmpty { linear = contrasted(linear) }
             if hasHueShift { linear = turnedHue(linear: linear, lab: changedBeforeHue ? ColorMath.linearToOKLab(linear) : inputLab) }

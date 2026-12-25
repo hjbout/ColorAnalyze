@@ -9,7 +9,7 @@ extension AnalysisModel {
     func maskAdviceInputs(for needs: [LocalNeed]) -> Int {
         var hasher = Hasher()
         hasher.combine(suggestionKey)
-        hasher.combine(image?.url.path)
+        hasher.combine(image?.version)
         hasher.combine(foregroundMask != nil)
         for need in needs {
             hasher.combine(need.id)

@@ -94,11 +94,11 @@ struct ContentView: View {
             return true
         }
         .sheet(isPresented: $model.showGradedPhotoExportSheet) { GradedPhotoExportSheet() }
-        .alert("Cannot Open Photo", isPresented: Binding(
-            get: { model.errorMessage != nil },
-            set: { if !$0 { model.errorMessage = nil } }
+        .alert(model.problem?.title ?? "", isPresented: Binding(
+            get: { model.problem != nil },
+            set: { if !$0 { model.problem = nil } }
         )) {
-            Button("OK") { model.errorMessage = nil }
+            Button("OK") { model.problem = nil }
         } message: {
             Text(model.errorMessage ?? "")
         }

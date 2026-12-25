@@ -36,6 +36,8 @@ extension AnalysisModel {
     @discardableResult
     func openReference(_ url: URL, keepChoices: Bool = false) -> Task<Void, Never> {
         let count = colorCount
+        referenceRequest += 1
+        let request = referenceRequest, photo = image?.id
         return Task {
             do {
                 let reference = try await Task.detached(priority: .userInitiated) { () -> ReferencePhoto in
@@ -48,6 +50,8 @@ extension AnalysisModel {
                                           regionOverlays: masks.map { $0.overlayImage() },
                                           regionCoverage: masks.map(\.coverage))
                 }.value
+                // The newest request wins; the reference of a session only counts while its photo is open.
+                guard request == referenceRequest, !keepChoices || image?.id == photo else { return }
                 // The choices refer to the palette of the old reference; a restored session brings its own.
                 if !keepChoices { clearReferenceChoices() }
                 hoveredReferenceIndex = nil
@@ -56,7 +60,8 @@ extension AnalysisModel {
                 isDirty = true
                 showNotice("Reference: \(url.lastPathComponent)")
             } catch {
-                errorMessage = "Could not open the reference photo: \(error.localizedDescription)"
+                guard request == referenceRequest, !keepChoices || image?.id == photo else { return }
+                report("Cannot Open Reference Photo", "Could not open the reference photo: \(error.localizedDescription)")
             }
         }
     }

@@ -14,22 +14,22 @@ extension AnalysisModel {
 
     /// Looks for a foreground (people, animals, objects) once per photo.
     func ensureForegroundMask() async {
-        guard !foregroundMaskChecked, let image else { return }
-        if let running = foregroundMaskTask { return await running.value }
-        let display = image.display
+        guard !foregroundMaskChecked, let image, let display = originalImage?.display else { return }
+        // A search in the photo that was open before does not count.
+        if let running = foregroundMaskTask, running.photo == image.id { return await running.task.value }
         let sizes = [(image.analysis.width, image.analysis.height), (image.sampling.width, image.sampling.height)]
         let task = Task {
             let masks = await Task.detached(priority: .userInitiated) {
                 try? Saliency.foregroundMasks(for: display, sizes: sizes)
             }.value
-            guard self.image?.display === display else { return }
+            guard self.image?.id == image.id else { return }
             foregroundMask = masks?[0]
             foregroundDisplayMask = masks.map { ($0[1], sizes[1].0, sizes[1].1) }
             foregroundMaskChecked = true
         }
-        foregroundMaskTask = task
+        foregroundMaskTask = (image.id, task)
         await task.value
-        foregroundMaskTask = nil
+        if foregroundMaskTask?.photo == image.id { foregroundMaskTask = nil }
     }
 
     /// Shows or hides the foreground mask over the photo: what the separation check takes as the subject.
@@ -58,10 +58,10 @@ extension AnalysisModel {
     var separationRequestKey: Int? {
         guard let image, separationSubjectMap != nil else { return nil }
         var hasher = Hasher()
-        hasher.combine(ObjectIdentifier(image.display))
+        hasher.combine(image.version)
         hasher.combine(foregroundMask != nil)
         if let afterImage {
-            hasher.combine(ObjectIdentifier(afterImage.display))
+            hasher.combine(afterImage.id)
         } else if isPreviewActive {
             hasher.combine(suggestionKey)
         }
@@ -71,8 +71,10 @@ extension AnalysisModel {
     /// Checks the separation of the photo (once) and of the graded version or the prediction, in the background.
     func refreshSeparation() async {
         guard let key = separationRequestKey, key != separationKey, let image, let map = separationSubjectMap else { return }
-        // The photo's own check is kept unless the subject map changed (the foreground found after the attention map).
-        let before = separationUsesForeground == (foregroundMask != nil) ? separation : nil
+        // The photo's own check is kept unless its white balance or the subject map changed (the foreground found after the
+        // attention map).
+        let version = image.version
+        let before = separationVersion == version && separationUsesForeground == (foregroundMask != nil) ? separation : nil
         let lab = image.analysis.lab
         // A graded version only counts when it has the photo's framing, so the subject map fits it.
         let graded = afterImage.flatMap {
@@ -93,6 +95,7 @@ extension AnalysisModel {
         separation = result.0
         afterSeparation = result.1
         separationKey = key
+        separationVersion = version
         separationUsesForeground = foregroundMask != nil
     }
 

@@ -137,7 +137,7 @@ Wil je de preset niet gebruiken, of zelf bepalen wat je overneemt? Voer de voors
 
 **Voorbereiding**
 
-0. Staat er in het vak *DxO Color Grading* een waarschuwing over een kleurzweem in de neutrale delen? Corrigeer dan eerst de witbalans in PhotoLab (de waarschuwing zegt in welke richting) en analyseer opnieuw. Op een bewust gekleurde scène, zoals een zonsondergang, mag je haar negeren.
+0. Staat er in het vak *DxO Color Grading* een waarschuwing over een kleurzweem in de grijze delen? Corrigeer dan eerst de witbalans in PhotoLab (de waarschuwing zegt in welke richting) en analyseer opnieuw. Wil je eerst zien wat dat met de kleuren doet, klik dan in stap 1 van de tab **Grading** op **Pick Grey** en daarna op iets in de foto dat grijs hoort te zijn, of schuif zelf met **Temperature** en **Tint**. Alles in ColorAnalyze volgt mee: de markers, de harmonie, het voorstel en de preview. De preset kan die witbalans niet meenemen: zet haar daarom ook in PhotoLab, met het witbalanspipet op dezelfde plek (op de foto staat er een klein pipetje). De stappen van de schuifregelaars zijn geen Kelvin en geen waarden van PhotoLab. Op een bewust gekleurde scène, zoals een zonsondergang, mag je haar negeren.
 
 1. Doe eerst de basiscorrecties in PhotoLab: **witbalans, belichting en contrast**. Een witbalansverschuiving verschuift alle kleuren, dus analyseer en grade pas daarna. (Analyseer bij voorkeur een kleine export uit PhotoLab, bijvoorbeeld 2000 px, en niet de RAW zelf.)
 2. Houd het ColorAnalyze-venster open naast PhotoLab. Alles wat je in PhotoLab instelt staat in de tab **PhotoLab** onder het wiel (⌥⌘3).
