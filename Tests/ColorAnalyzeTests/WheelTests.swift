@@ -22,6 +22,18 @@ import Testing
         #expect(model.markers.allSatisfy(model.showsTarget))
     }
 
+    @Test func aSelectionAloneLeavesThePhotoClear() async throws {
+        let model = try await opened(TestFolder())
+        model.withoutRemembering { model.showRegions = true }
+        let id = try #require(model.markers.first).id
+        model.selectedMarkerID = id
+        #expect(model.regionOverlay == nil)
+        model.pressedMarkerID = id
+        #expect(model.regionOverlay != nil)
+        model.pressedMarkerID = nil
+        #expect(model.regionOverlay == nil)
+    }
+
     @Test func theSaturationSliderNeedsASelectedColorWithAHue() async throws {
         let model = try await opened(TestFolder())
         let colored = try #require(model.markers.firstIndex { $0.color.chroma >= DxOMapping.neutralChroma })

@@ -348,7 +348,7 @@ Zoom and position are not part of a saved session: a photo always opens at 1×. 
 
 ## Region overlay
 
-Hover a color in the list, or select (click) a marker on the photo or the wheel, or drag a marker: everything outside that color's region is dimmed and the photo shows "Region of color N · x% of the photo". The region is exactly the set of pixels nearest to that marker color — the same pixels the coverage percentage counts. Toggle with the **Regions** toolbar button (or `G`). Use it to see where a DxO local adjustment or control point should go.
+Hover a color in the list, or hold or drag a marker on the photo: everything outside that color's region is dimmed and the photo shows "Region of color N · x% of the photo". The region is exactly the set of pixels nearest to that marker color — the same pixels the coverage percentage counts. Toggle with the **Regions** toolbar button (or `G`). Use it to see where a DxO local adjustment or control point should go.
 
 ## Before / after comparison
 
