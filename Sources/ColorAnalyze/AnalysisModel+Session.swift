@@ -137,6 +137,7 @@ extension AnalysisModel {
         }
         selectedMarkerID = nil
         hoveredMarkerID = nil
+        pressedMarkerID = nil
         ignoreHoverUntil = Date().addingTimeInterval(0.6)
         updateShares()
         isAnalyzing = false

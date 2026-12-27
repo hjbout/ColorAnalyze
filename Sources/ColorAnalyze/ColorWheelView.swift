@@ -292,7 +292,7 @@ struct ColorWheelView: View {
                             .position(WheelGeometry.point(rgbHue: hsb.h, space: model.hueSpace, saturation: dots.colors[index],
                                                           center: center, radius: radius))
                             // No .onHover here: it makes the rotation handle's drag stop working. Tapping a
-                            // marker selects it, which shows its region; the list rows do support hover.
+                            // marker selects it; the list rows do support hover, which shows the region.
                             .onTapGesture {
                                 model.selectedMarkerID = marker.id
                                 model.releaseKeyboardFocus()

@@ -186,7 +186,7 @@ final class AnalysisModel {
     func releaseKeyboardFocus() {
         NSApp.keyWindow?.makeFirstResponder(nil)
     }
-    /// Marker under the pointer in any pane; takes precedence over the selection for the region overlay.
+    /// Marker under the pointer in the color list; its region shows over the photo.
     var hoveredMarkerID: Marker.ID? {
         didSet { if hoveredMarkerID != oldValue { refreshRegion() } }
     }
@@ -591,6 +591,14 @@ final class AnalysisModel {
 
     var highlightedMarkerID: Marker.ID? { hoveredMarkerID ?? selectedMarkerID }
 
+    /// Marker held on the photo, from the press until the release.
+    var pressedMarkerID: Marker.ID? {
+        didSet { if pressedMarkerID != oldValue { refreshRegion() } }
+    }
+    /// The color whose region covers the photo. A selection alone leaves the photo clear: with the region over it,
+    /// what a change on the wheel does to the colors could not be judged.
+    var regionMarkerID: Marker.ID? { hoveredMarkerID ?? pressedMarkerID ?? shownMaskID }
+
     /// Pointer entered or left a marker or list row.
     func hover(_ id: Marker.ID, inside: Bool) {
         if inside {
@@ -810,6 +818,7 @@ final class AnalysisModel {
         }
         selectedMarkerID = nil
         hoveredMarkerID = nil
+        pressedMarkerID = nil
         ignoreHoverUntil = Date().addingTimeInterval(0.6)
         harmonyRotationOverride = nil
         updateShares()

@@ -48,7 +48,7 @@ struct PhotoMarkerView: View {
                             .position(x: rect.minX + marker.location.x * rect.width,
                                       y: rect.minY + marker.location.y * rect.height)
                             // No .onHover here: with it, marker and divider drags stop working.
-                            // The region still shows while a marker is selected or dragged.
+                            // The region shows while the marker is held instead.
                             .gesture(dragGesture(for: marker, in: rect))
                             .contextMenu {
                                 ReferenceMatchMenu(markerID: marker.id)
@@ -407,7 +407,7 @@ struct PhotoMarkerView: View {
                     .padding(.vertical, 5)
                     .background(.regularMaterial, in: Capsule())
             }
-            if let id = model.highlightedMarkerID, let coverage = model.regionCoverage {
+            if let id = model.regionMarkerID, let coverage = model.regionCoverage {
                 Text(String(format: "Region of color %d · %.1f%% of the photo", model.number(of: id), coverage * 100)
                      + (model.regionWeightedShare.map { String(format: " · %.1f%% weighted", $0 * 100) } ?? ""))
                     .font(.caption)
@@ -449,12 +449,14 @@ struct PhotoMarkerView: View {
                     model.beginMarkerMove(marker.id)
                     model.selectedMarkerID = marker.id
                 }
+                model.pressedMarkerID = marker.id
                 guard let start = model.dragStart, value.translation != .zero else { return }
                 model.moveMarker(marker.id, to: CGPoint(x: start.x + value.translation.width / rect.width,
                                                         y: start.y + value.translation.height / rect.height))
             }
             .onEnded { _ in
                 model.dragStart = nil
+                model.pressedMarkerID = nil
                 model.endMarkerMove()
             }
     }

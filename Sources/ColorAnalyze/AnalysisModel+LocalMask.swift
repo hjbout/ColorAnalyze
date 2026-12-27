@@ -20,7 +20,7 @@ extension AnalysisModel {
 
     /// The mask advice shown over the photo: the selected color's, once "Show Mask" asked for it.
     var shownMaskAdvice: LocalMaskAdvice? {
-        guard let id = shownMaskID, id == highlightedMarkerID else { return nil }
+        guard let id = shownMaskID, id == regionMarkerID else { return nil }
         return maskAdvice[id]
     }
 

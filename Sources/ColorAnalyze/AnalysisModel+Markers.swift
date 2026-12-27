@@ -31,6 +31,7 @@ extension AnalysisModel {
         markers = state.markers
         selectedMarkerID = state.selected.flatMap { id in state.markers.contains { $0.id == id } ? id : nil }
         hoveredMarkerID = nil
+        pressedMarkerID = nil
         recolorMarkers()   // the white balance can have changed since
         updateShares()
         isDirty = true
@@ -247,7 +248,7 @@ extension AnalysisModel {
     }
 
     func refreshRegion() {
-        guard showRegions, let image, let id = highlightedMarkerID,
+        guard showRegions, let image, let id = regionMarkerID,
               let index = markers.firstIndex(where: { $0.id == id }) else {
             regionOverlay = nil
             regionCoverage = nil
