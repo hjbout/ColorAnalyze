@@ -297,9 +297,18 @@ struct VariantGrid: View {
                     }
                 }
             .clipShape(RoundedRectangle(cornerRadius: 4))
-            .overlay(RoundedRectangle(cornerRadius: 4).stroke(isActive ? Color.accentColor : .clear, lineWidth: 3))
-            HStack {
-                Text(title).font(.caption.weight(.medium))
+            // The selection shows in the caption, in gray: a colored frame around the photo would sway how its colors look.
+            HStack(spacing: 5) {
+                if action != nil {
+                    Image(systemName: isActive ? "checkmark.circle.fill" : "circle")
+                        .font(.caption)
+                        .foregroundStyle(isActive ? .primary : .tertiary)
+                        .accessibilityLabel(isActive ? "Current variant" : "Not selected")
+                }
+                Text(title)
+                    .font(.caption.weight(isActive ? .bold : .medium))
+                    .foregroundStyle(isActive || action == nil ? .primary : .secondary)
+                    .lineLimit(1)
                 Spacer()
                 if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
             }
